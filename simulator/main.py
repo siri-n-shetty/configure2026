@@ -234,11 +234,11 @@ def main():
     start     = time.time()
     dt        = 1.0
 
-    print(f"[simulator] Started — prefix: {PREFIX}")
+    print(f"[simulator] Started - prefix: {PREFIX}")
     print(f"[simulator] Kafka:   {BOOTSTRAP} as {USERNAME}")
     print(f"[simulator] Topics:  {T_TOPIC}, {D_TOPIC}, {G_TOPIC}")
     print(f"[simulator] Demo:    V003 failure at t+120s | V005 door-open at t+300s")
-    print("─" * 60)
+    print("-" * 60)
 
     running = True
 
@@ -262,22 +262,22 @@ def main():
             v = vehicles[vid]
             if action == "start_failure":
                 v.state = "failing"
-                print(f"[simulator] t={elapsed:.0f}s ⚠️  V003 refrigeration FAILURE injected")
+                print(f"[simulator] t={elapsed:.0f}s !! V003 refrigeration FAILURE injected")
             elif action == "door_open":
                 v.state = "door_open"
                 v.door_open = True
                 door_opened_at[vid] = now
                 publish(D_TOPIC, vid, door_event(v, "open"))
-                print(f"[simulator] t={elapsed:.0f}s 🚪 V005 DOOR OPENED at {v.stop_name}")
+                print(f"[simulator] t={elapsed:.0f}s >> V005 DOOR OPENED at {v.stop_name}")
             elif action == "door_close":
                 dur = int(now - door_opened_at.get(vid, now))
                 v.door_open = False
                 v.state = "recovering"
                 publish(D_TOPIC, vid, door_event(v, "close", duration_s=dur))
-                print(f"[simulator] t={elapsed:.0f}s 🚪 V005 DOOR CLOSED (open {dur}s)")
+                print(f"[simulator] t={elapsed:.0f}s >> V005 DOOR CLOSED (open {dur}s)")
             elif action == "repair":
                 v.state = "recovering"
-                print(f"[simulator] t={elapsed:.0f}s 🔧 V003 repaired — recovering")
+                print(f"[simulator] t={elapsed:.0f}s ++ V003 repaired - recovering")
             demo_events.remove(entry)
 
         # Update all vehicles
