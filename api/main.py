@@ -85,6 +85,8 @@ def kafka_thread():
                         "longitude":             data.get("longitude"),
                         "temperature_celsius":   data.get("temperature_celsius"),
                         "setpoint_celsius":      data.get("setpoint_celsius"),
+                        "min_allowed_celsius":   data.get("min_allowed_celsius"),
+                        "max_allowed_celsius":   data.get("max_allowed_celsius"),
                         "deviation":             data.get("deviation"),
                         "severity":              data.get("severity", "normal"),
                         "cause":                 data.get("cause", "normal_operation"),

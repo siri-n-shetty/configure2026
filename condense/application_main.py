@@ -12,6 +12,28 @@ from datetime import datetime, timezone
 
 from kafka import KafkaConsumer, KafkaProducer
 
+# ── UK logistics hub coordinates (overrides simulator GPS which is global) ───
+UK_DEPOTS = {
+    "20101090": (51.5074,  0.4714),   # London Gateway Port
+    "20101091": (51.4700, -0.4543),   # Heathrow Cargo Centre
+    "20101092": (52.4862, -1.8904),   # Birmingham Freight Terminal
+    "20101093": (53.4808, -2.2426),   # Manchester Airport Cargo
+    "20101094": (51.4545, -2.5879),   # Bristol Avonmouth Port
+}
+UK_FALLBACKS = [
+    (51.5074, -0.1278), (53.4808, -2.2426),
+    (52.4862, -1.8904), (53.8008, -1.5491), (55.8642, -4.2518),
+]
+
+def uk_coords(vid: str, raw_lat, raw_lon):
+    """Return GPS coords guaranteed to be in the UK."""
+    if raw_lat is not None and raw_lon is not None:
+        if 49.0 <= float(raw_lat) <= 61.0 and -8.0 <= float(raw_lon) <= 2.0:
+            return float(raw_lat), float(raw_lon)
+    if vid in UK_DEPOTS:
+        return UK_DEPOTS[vid]
+    return UK_FALLBACKS[abs(hash(vid)) % len(UK_FALLBACKS)]
+
 # ── Config ────────────────────────────────────────────────────────────────────
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093")
@@ -29,7 +51,8 @@ OUT_COMPLIANCE = f"{PREFIX}cold-chain.compliance"
 WINDOW_SIZE      = 12
 RATE_WARN        = 0.15
 RATE_CRIT        = 0.30
-BREACH_DEVIATION = 2.0
+BREACH_DEVIATION = 2.0    # °C above setpoint  → active_breach (overheating)
+COLD_DEVIATION   = 5.0    # °C below setpoint  → cold_breach  (excessive cooling)
 
 TELEMATICS_OFFSET   = 100.0
 TELEMATICS_SETPOINT = -20.0
@@ -59,6 +82,8 @@ producer = KafkaProducer(**KAFKA_CFG)
 temp_history    = defaultdict(lambda: deque(maxlen=WINDOW_SIZE))
 active_severity = defaultdict(lambda: "normal")
 breach_start    = defaultdict(lambda: None)
+breach_cause    = defaultdict(lambda: "unknown")
+breach_peak     = defaultdict(lambda: None)   # max temp during hot breach / min during cold
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -80,6 +105,7 @@ def normalize(raw):
         ts = datetime.fromtimestamp(ts_unix, tz=timezone.utc).isoformat()
     except Exception:
         ts = now_iso()
+    lat, lon = uk_coords(vid, loc.get("lat"), loc.get("lon"))
     return {
         "event_type":          "temperature",
         "vehicle_id":          vid,
@@ -91,8 +117,8 @@ def normalize(raw):
         "deviation":           round(refrig_t - TELEMATICS_SETPOINT, 2),
         "refrigeration_state": "normal",
         "door_open":           False,
-        "latitude":            loc.get("lat"),
-        "longitude":           loc.get("lon"),
+        "latitude":            lat,
+        "longitude":           lon,
         "speed_kmh":           raw.get("speed"),
     }
 
@@ -113,8 +139,11 @@ def process(raw):
         t_delta = hist[-1][1] - hist[0][1]
         rate    = (t_delta / t_span * 60) if t_span > 0 else 0.0
 
+    # ── Severity: check BOTH upper and lower bounds ────────────────────────
     if dev >= BREACH_DEVIATION:
         severity = "active_breach"
+    elif dev <= -COLD_DEVIATION:
+        severity = "cold_breach"
     elif rate >= RATE_CRIT:
         severity = "predicted_breach"
     elif rate >= RATE_WARN:
@@ -122,7 +151,12 @@ def process(raw):
     else:
         severity = "normal"
 
-    cause = "refrigeration_failure" if rate >= RATE_WARN else "normal_operation"
+    if dev <= -COLD_DEVIATION:
+        cause = "excessive_cooling"
+    elif rate >= RATE_WARN:
+        cause = "refrigeration_failure"
+    else:
+        cause = "normal_operation"
 
     pub(OUT_TELEMETRY, vid, {
         **msg,
@@ -130,6 +164,8 @@ def process(raw):
         "severity":               severity,
         "cause":                  cause,
         "rate_of_change_per_min": round(rate, 3),
+        "min_allowed_celsius":    round(setpoint - COLD_DEVIATION, 1),
+        "max_allowed_celsius":    round(setpoint + BREACH_DEVIATION, 1),
     })
 
     prev = active_severity[vid]
@@ -161,12 +197,26 @@ def process(raw):
             ),
         })
         print(f"[coldchain] ALERT {severity} — {msg['vehicle_name']}: {temp:.1f}°C")
-        if severity == "active_breach" and breach_start[vid] is None:
+        if severity in ("active_breach", "cold_breach") and breach_start[vid] is None:
             breach_start[vid] = now_iso()
+            breach_cause[vid] = cause
+
+    # ── Track peak throughout the incident ────────────────────────────────
+    if severity == "active_breach":
+        if breach_peak[vid] is None or temp > breach_peak[vid]:
+            breach_peak[vid] = temp
+    elif severity == "cold_breach":
+        if breach_peak[vid] is None or temp < breach_peak[vid]:
+            breach_peak[vid] = temp
 
     elif severity == "normal" and prev not in ("normal", None):
         active_severity[vid] = "normal"
         if breach_start[vid]:
+            peak = breach_peak[vid] if breach_peak[vid] is not None else temp
+            incident_type = (
+                "cold_breach_resolved" if prev == "cold_breach"
+                else "temperature_breach_resolved"
+            )
             pub(OUT_COMPLIANCE, vid, {
                 "event_type":       "compliance",
                 "evidence_id":      f"EVD-{vid}-{int(time.time())}",
@@ -174,17 +224,19 @@ def process(raw):
                 "vehicle_name":     msg["vehicle_name"],
                 "cargo_type":       msg["cargo_type"],
                 "timestamp":        now_iso(),
-                "incident_type":    "temperature_breach_resolved",
+                "incident_type":    incident_type,
                 "breach_start":     breach_start[vid],
                 "breach_end":       now_iso(),
-                "peak_temperature": round(temp, 2),
+                "peak_temperature": round(peak, 2),
                 "setpoint_celsius": setpoint,
-                "cause":            cause,
+                "cause":            breach_cause[vid],
                 "regulatory_risk":  "HIGH",
                 "latitude":         msg.get("latitude"),
                 "longitude":        msg.get("longitude"),
             })
             breach_start[vid] = None
+            breach_cause[vid] = "unknown"
+            breach_peak[vid]  = None
             print(f"[coldchain] Compliance doc generated for {vid}")
 
 # ── Main ──────────────────────────────────────────────────────────────────────

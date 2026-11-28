@@ -10,6 +10,7 @@ const SEVERITY_COLOR: Record<string, string> = {
   warning:          "#eab308",
   predicted_breach: "#f97316",
   active_breach:    "#ef4444",
+  cold_breach:      "#3b82f6",
 };
 
 const SEVERITY_RADIUS: Record<string, number> = {
@@ -17,6 +18,7 @@ const SEVERITY_RADIUS: Record<string, number> = {
   warning:          12,
   predicted_breach: 14,
   active_breach:    16,
+  cold_breach:      14,
 };
 
 function FitBounds({ vehicles }: { vehicles: Vehicle[] }) {

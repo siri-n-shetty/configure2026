@@ -4,10 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import AlertFeed from "../components/AlertFeed";
 import VehicleCard from "../components/VehicleCard";
+import VehicleDetailPanel from "../components/VehicleDetailPanel";
 
 const VehicleMap = dynamic(() => import("../components/VehicleMap"), { ssr: false });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export interface TempReading {
+  ts: number;
+  temp: number;
+  severity: string;
+  doorOpen: boolean;
+  rate: number;
+}
 
 export interface Vehicle {
   vehicle_id: string;
@@ -17,8 +26,10 @@ export interface Vehicle {
   longitude: number | null;
   temperature_celsius: number | null;
   setpoint_celsius: number;
+  min_allowed_celsius: number | null;
+  max_allowed_celsius: number | null;
   deviation: number | null;
-  severity: "normal" | "warning" | "predicted_breach" | "active_breach";
+  severity: "normal" | "warning" | "predicted_breach" | "active_breach" | "cold_breach";
   cause: string;
   rate_of_change_per_min: number;
   last_updated: string | null;
@@ -78,6 +89,9 @@ export default function Dashboard() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
   const [connected, setConnected] = useState(false);
+  const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  const [tempHistory, setTempHistory] = useState<Record<string, TempReading[]>>({});
   const esRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
@@ -100,7 +114,8 @@ export default function Dashboard() {
 
       if (event.type === "telemetry") {
         const v = event.data as Vehicle;
-        if (!v.temperature_celsius) return;
+        // Fix: !v.temperature_celsius drops 0°C readings — use explicit null check
+        if (v.temperature_celsius == null) return;
         setVehicles((prev) => {
           const idx = prev.findIndex((x) => x.vehicle_id === v.vehicle_id);
           if (idx >= 0) {
@@ -109,6 +124,18 @@ export default function Dashboard() {
             return next;
           }
           return [...prev, v];
+        });
+        // Accumulate temperature history (keep last 120 readings = ~10 min at 5s)
+        setTempHistory((prev) => {
+          const reading: TempReading = {
+            ts:       Date.now(),
+            temp:     v.temperature_celsius!,
+            severity: v.severity,
+            doorOpen: false,
+            rate:     v.rate_of_change_per_min ?? 0,
+          };
+          const existing = prev[v.vehicle_id] ?? [];
+          return { ...prev, [v.vehicle_id]: [...existing.slice(-119), reading] };
         });
         return;
       }
@@ -126,9 +153,22 @@ export default function Dashboard() {
     return () => es.close();
   }, []);
 
-  const activeBreaches = vehicles.filter((v) => v.severity === "active_breach").length;
+  const activeBreaches   = vehicles.filter((v) => v.severity === "active_breach").length;
   const predictedBreaches = vehicles.filter((v) => v.severity === "predicted_breach").length;
-  const warnings = vehicles.filter((v) => v.severity === "warning").length;
+  const warnings          = vehicles.filter((v) => v.severity === "warning").length;
+  const coldBreaches      = vehicles.filter((v) => v.severity === "cold_breach").length;
+
+  const filteredVehicles =
+    severityFilter === "all" ? vehicles : vehicles.filter((v) => v.severity === severityFilter);
+
+  const FILTERS = [
+    { key: "all",             label: "All vehicles",   color: "text-gray-300",   count: vehicles.length },
+    { key: "active_breach",   label: "Active Breach",  color: "text-red-400",    count: activeBreaches },
+    { key: "cold_breach",     label: "Excessive Cold", color: "text-blue-400",   count: coldBreaches },
+    { key: "predicted_breach",label: "Predicted",      color: "text-orange-400", count: predictedBreaches },
+    { key: "warning",         label: "Warning",        color: "text-yellow-400", count: warnings },
+    { key: "normal",          label: "Normal",         color: "text-green-400",  count: vehicles.filter(v => v.severity === "normal").length },
+  ];
 
   return (
     <div className="flex flex-col h-screen bg-gray-950 text-white overflow-hidden">
@@ -147,6 +187,9 @@ export default function Dashboard() {
           <Badge color="blue">{vehicles.length} vehicles</Badge>
           {activeBreaches > 0 && (
             <Badge color="red">🚨 {activeBreaches} active breach</Badge>
+          )}
+          {coldBreaches > 0 && (
+            <Badge color="blue">❄️ {coldBreaches} excessive cold</Badge>
           )}
           {predictedBreaches > 0 && (
             <Badge color="orange">⚠️ {predictedBreaches} predicted</Badge>
@@ -184,14 +227,57 @@ export default function Dashboard() {
       </div>
 
       {/* ── Vehicle cards strip ───────────────────────────────────────────── */}
-      <div className="flex gap-3 px-4 py-3 bg-gray-900 border-t border-gray-800 overflow-x-auto shrink-0">
-        {vehicles.length === 0 && (
-          <p className="text-gray-500 text-sm py-1">Waiting for vehicles…</p>
-        )}
-        {vehicles.map((v) => (
-          <VehicleCard key={v.vehicle_id} vehicle={v} />
-        ))}
+      <div className="bg-gray-900 border-t border-gray-800 shrink-0">
+        {/* Filter bar */}
+        <div className="flex items-center gap-1.5 px-4 pt-2 pb-1">
+          <span className="text-xs text-gray-500 mr-1">Filter:</span>
+          {FILTERS.map(({ key, label, color, count }) => (
+            <button
+              key={key}
+              onClick={() => setSeverityFilter(key)}
+              className={`px-2.5 py-0.5 rounded-lg text-xs font-semibold border transition-colors
+                ${severityFilter === key
+                  ? `bg-gray-700 border-gray-500 ${color}`
+                  : "bg-transparent border-gray-700 text-gray-500 hover:border-gray-500 hover:text-gray-300"
+                }`}
+            >
+              {label}
+              {count > 0 && key !== "all" && (
+                <span className="ml-1 opacity-70">({count})</span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* Cards */}
+        <div className="flex gap-3 px-4 py-2 overflow-x-auto">
+          {filteredVehicles.length === 0 && (
+            <p className="text-gray-500 text-sm py-1">
+              {vehicles.length === 0 ? "Waiting for vehicles…" : "No vehicles match this filter"}
+            </p>
+          )}
+          {filteredVehicles.map((v) => (
+            <VehicleCard
+              key={v.vehicle_id}
+              vehicle={v}
+              onClick={() => setSelectedVehicleId(v.vehicle_id)}
+            />
+          ))}
+        </div>
       </div>
+
+      {/* ── Vehicle detail panel ─────────────────────────────────────────── */}
+      {selectedVehicleId && (() => {
+        const sv = vehicles.find((x) => x.vehicle_id === selectedVehicleId);
+        if (!sv) return null;
+        return (
+          <VehicleDetailPanel
+            vehicle={sv}
+            history={tempHistory[selectedVehicleId] ?? []}
+            onClose={() => setSelectedVehicleId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }
