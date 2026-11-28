@@ -23,26 +23,38 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# ── UK logistics hub coordinates (overrides simulator GPS which is global) ───
-UK_DEPOTS = {
-    "20101090": (51.5074,  0.4714),   # London Gateway Port
-    "20101091": (51.4700, -0.4543),   # Heathrow Cargo Centre
-    "20101092": (52.4862, -1.8904),   # Birmingham Freight Terminal
-    "20101093": (53.4808, -2.2426),   # Manchester Airport Cargo
-    "20101094": (51.4545, -2.5879),   # Bristol Avonmouth Port
-}
-UK_FALLBACKS = [
-    (51.5074, -0.1278), (53.4808, -2.2426),
-    (52.4862, -1.8904), (53.8008, -1.5491), (55.8642, -4.2518),
-]
+import math
 
-def uk_coords(vid: str, raw_lat, raw_lon):
+# ── UK routes — vehicles interpolate along these in a 20-min ping-pong cycle ─
+UK_ROUTES: dict[str, list[tuple[float, float]]] = {
+    "20101090": [(51.5074,  0.4714), (52.0406, -0.7594), (52.4862, -1.8904), (53.4808, -2.2426)],
+    "20101091": [(51.4700, -0.4543), (51.3758, -1.1700), (51.4545, -2.5879), (50.7184, -3.5339)],
+    "20101092": [(52.4862, -1.8904), (52.6369, -1.1398), (53.0000, -1.3000), (53.8008, -1.5491)],
+    "20101093": [(53.4808, -2.2426), (53.5465, -2.6354), (53.4084, -2.9916), (53.2667, -2.9800)],
+    "20101094": [(51.4545, -2.5879), (51.4816, -3.1791), (51.6214, -3.9436), (51.6936, -4.1070)],
+}
+UK_FALLBACKS = [(51.5074, -0.1278), (53.4808, -2.2426), (52.4862, -1.8904)]
+
+def route_position(vid: str, t: float, raw_lat, raw_lon) -> tuple[float, float]:
     if raw_lat is not None and raw_lon is not None:
         if 49.0 <= float(raw_lat) <= 61.0 and -8.0 <= float(raw_lon) <= 2.0:
             return float(raw_lat), float(raw_lon)
-    if vid in UK_DEPOTS:
-        return UK_DEPOTS[vid]
-    return UK_FALLBACKS[abs(hash(vid)) % len(UK_FALLBACKS)]
+    route = UK_ROUTES.get(vid, [UK_FALLBACKS[abs(hash(vid)) % len(UK_FALLBACKS)]])
+    if len(route) < 2:
+        return route[0]
+    cycle  = 1200.0
+    offset = (abs(hash(vid)) % 1200) / 1200.0
+    t_norm = ((t / cycle) + offset) % 1.0
+    progress = 1.0 - abs(2.0 * t_norm - 1.0)
+    n   = len(route) - 1
+    seg = progress * n
+    idx = min(int(seg), n - 1)
+    frac = seg - idx
+    lat = route[idx][0] + (route[idx + 1][0] - route[idx][0]) * frac
+    lon = route[idx][1] + (route[idx + 1][1] - route[idx][1]) * frac
+    lat += math.sin(t * 1.7 + hash(vid) * 0.001) * 0.0005
+    lon += math.cos(t * 1.3 + hash(vid) * 0.001) * 0.0005
+    return round(lat, 5), round(lon, 5)
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093")
 USERNAME  = os.getenv("KAFKA_USERNAME", "git-configure")
@@ -92,7 +104,7 @@ def normalize_to_coldchain(raw: dict) -> dict:
     except (OSError, ValueError):
         ts = now_iso()
 
-    lat, lon = uk_coords(vid, loc.get("lat"), loc.get("lon"))
+    lat, lon = route_position(vid, time.time(), loc.get("lat"), loc.get("lon"))
 
     return {
         "event_type":          "temperature",
@@ -247,9 +259,25 @@ def process_temperature(raw: dict):
         if breach_peak[vid] is None or temp < breach_peak[vid]:
             breach_peak[vid] = temp
 
-    # Breach resolved → generate compliance document
     elif severity == "normal" and prev not in ("normal", None):
         active_severity[vid] = "normal"
+        pub(OUT_ALERTS, vid, {
+            "event_type": "alert",
+            "alert_id": f"ALT-{vid}-{int(time.time())}",
+            "vehicle_id": vid,
+            "vehicle_name": msg["vehicle_name"],
+            "cargo_type": msg["cargo_type"],
+            "timestamp": now_iso(),
+            "severity": "normal",
+            "cause": "normal_operation",
+            "current_temp": round(temp, 2),
+            "setpoint_celsius": setpoint,
+            "rate_of_change_per_min": round(rate, 3),
+            "predicted_breach_minutes": None,
+            "latitude": lat,
+            "longitude": lon,
+            "message": f"[{vid}] RECOVERED — temperature returned to safe range ({temp:.1f}°C)",
+        })
         if breach_start[vid]:
             phi_cargo = msg["cargo_type"] in ("vaccines", "insulin", "blood_samples")
             peak = breach_peak[vid] if breach_peak[vid] is not None else temp

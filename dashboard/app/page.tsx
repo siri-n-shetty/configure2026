@@ -92,6 +92,7 @@ export default function Dashboard() {
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [tempHistory, setTempHistory] = useState<Record<string, TempReading[]>>({});
+  const [gpsTrails, setGpsTrails] = useState<Record<string, [number, number][]>>({});
   const esRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
@@ -137,6 +138,16 @@ export default function Dashboard() {
           const existing = prev[v.vehicle_id] ?? [];
           return { ...prev, [v.vehicle_id]: [...existing.slice(-119), reading] };
         });
+        // Accumulate GPS trail (keep last 40 positions)
+        if (v.latitude != null && v.longitude != null) {
+          setGpsTrails((prev) => {
+            const trail = prev[v.vehicle_id] ?? [];
+            const pos: [number, number] = [v.latitude!, v.longitude!];
+            const last = trail[trail.length - 1];
+            if (last && last[0] === pos[0] && last[1] === pos[1]) return prev;
+            return { ...prev, [v.vehicle_id]: [...trail.slice(-39), pos] };
+          });
+        }
         return;
       }
 
@@ -217,7 +228,7 @@ export default function Dashboard() {
 
         {/* Map */}
         <div className="flex-1 relative min-h-0">
-          <VehicleMap vehicles={vehicles} />
+          <VehicleMap vehicles={vehicles} gpsTrails={gpsTrails} />
         </div>
 
         {/* Right panel: alerts + compliance */}
