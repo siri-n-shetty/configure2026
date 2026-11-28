@@ -7,7 +7,7 @@ via Server-Sent Events (SSE) and REST endpoints.
 import asyncio
 import json
 import os
-from collections import deque
+from collections import defaultdict, deque
 from threading import Thread
 
 from confluent_kafka import Consumer
@@ -27,6 +27,18 @@ OUT_ALERTS     = f"{PREFIX}cold-chain.alerts"
 OUT_COMPLIANCE = f"{PREFIX}cold-chain.compliance"
 OUT_TELEMETRY  = f"{PREFIX}cold-chain.telemetry"
 
+# Demo routes mirror simulator/main.py. Used when a telemetry event does not
+# carry a route so the UI can still draw planned paths on first load.
+FALLBACK_ROUTES: dict[str, list] = {
+    "V001": [[51.5074, -0.1278, "London Bridge"], [51.5155, -0.0922, "Canary Wharf"], [51.5033, -0.1195, "Waterloo"], [51.4983, -0.1757, "Chelsea"]],
+    "V002": [[51.5141, -0.1926, "Paddington"], [51.5085, -0.1234, "Southwark"], [51.5222, -0.1414, "Kings Cross"]],
+    "V003": [[51.4875, -0.1211, "Brixton"], [51.5131, -0.0981, "Bermondsey"], [51.5300, -0.1245, "Islington"], [51.5021, -0.2186, "Hammersmith"]],
+    "V004": [[51.5225, -0.0864, "Stratford"], [51.5445, -0.0553, "Ilford"], [51.5375, -0.0073, "Barking"]],
+    "V005": [[51.4761, -0.0001, "Greenwich"], [51.4987, -0.1773, "Westminster"], [51.5222, -0.0773, "Hackney"]],
+}
+
+TRAIL_LIMIT = 64
+
 KAFKA_CFG = {
     "bootstrap.servers": BOOTSTRAP,
     "security.protocol": "SASL_PLAINTEXT",
@@ -43,6 +55,7 @@ KAFKA_CFG = {
 vehicles: dict[str, dict] = {}
 alerts: deque = deque(maxlen=100)
 compliance_docs: deque = deque(maxlen=50)
+trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
 
 # SSE broadcast — each connected client gets its own queue
 subscribers: set[asyncio.Queue] = set()
@@ -77,6 +90,15 @@ def kafka_thread():
             if tag == "telemetry":
                 vid = data.get("vehicle_id")
                 if vid and data.get("temperature_celsius") is not None:
+                    trail = trails[vid]
+                    lat = data.get("latitude")
+                    lon = data.get("longitude")
+                    if lat is not None and lon is not None:
+                        point = [round(float(lat), 6), round(float(lon), 6)]
+                        if not trail or list(trail[-1]) != point:
+                            trail.append(point)
+
+                    route = data.get("route") or FALLBACK_ROUTES.get(vid, [])
                     vehicles[vid] = {
                         "vehicle_id":            vid,
                         "vehicle_name":          data.get("vehicle_name"),
@@ -89,8 +111,13 @@ def kafka_thread():
                         "severity":              data.get("severity", "normal"),
                         "cause":                 data.get("cause", "normal_operation"),
                         "rate_of_change_per_min": data.get("rate_of_change_per_min", 0),
+                        "speed_kmh":             data.get("speed_kmh"),
+                        "route":                 route,
+                        "trail":                 list(trail),
                         "last_updated":          data.get("timestamp"),
                     }
+                    # Broadcast the enriched record so the UI gets trail + route.
+                    data = vehicles[vid]
             elif tag == "alerts":
                 alerts.appendleft(data)
             elif tag == "compliance":

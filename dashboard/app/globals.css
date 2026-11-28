@@ -21,6 +21,29 @@ body {
   background: #1e293b;
 }
 
+/* Cesium globe sizing inside the flex layout */
+.cesium-viewer,
+.cesium-widget,
+.cesium-widget canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.cesium-viewer-bottom {
+  background: rgba(3, 7, 18, 0.6);
+  border-radius: 4px;
+}
+
+.cesium-widget-credits,
+.cesium-credit-lightbox-overlay {
+  font-size: 10px;
+  color: #9ca3af;
+}
+
+.cesium-widget-credits a {
+  color: #94a3b8;
+}
+
 /* Pulsing animation for active breach markers */
 @keyframes breach-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }

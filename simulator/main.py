@@ -178,6 +178,8 @@ def temp_event(v: Vehicle) -> dict:
         "door_open": v.door_open,
         "latitude": lat,
         "longitude": lon,
+        "speed_kmh": round(v.speed_kmh, 1),
+        "route": [[round(a, 6), round(b, 6), stop] for a, b, stop in v.route],
     }
 
 

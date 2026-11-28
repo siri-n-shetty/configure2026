@@ -54,6 +54,12 @@ The simulator auto-injects these events (time from start):
 
 At t+120s you should see the pipeline classify V003 as `warning`, then `predicted_breach` within ~90s (breach predicted 6 minutes out), and finally `active_breach` once temperature deviation ≥ 2°C. A compliance document is auto-generated when severity returns to `normal`.
 
+### Dashboard views
+
+- **3D briefing globe** — first load shows all vehicles on a CesiumJS globe with severity markers; switch between **Markers** and **Heat view**. Imagery is OpenStreetMap, so no Cesium ion token is required.
+- **Operations map** — “Enter Operations” switches to the 2D Leaflet map with live alerts and compliance panels. The operator name is stored in `localStorage`; this is a demo UI gate, not authentication.
+- **Routes** — dashed blue lines are planned waypoints; solid severity-coloured lines are the travelled trail assembled by the API from telemetry. Click any vehicle card or marker to focus the camera.
+
 ---
 
 ## Project structure
@@ -167,7 +173,7 @@ API health: http://localhost:8000/health
 | Stream processing | Condense (+ Python fallback) |
 | API | FastAPI + Server-Sent Events |
 | Dashboard | Next.js 14 + TypeScript + Tailwind |
-| Map | Leaflet + react-leaflet |
+| Map | CesiumJS (3D briefing globe) + Leaflet (2D operations map) |
 | Charts | Recharts |
 | Auth | SASL/SCRAM-SHA-512 |
 
