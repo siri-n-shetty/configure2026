@@ -8,6 +8,8 @@ const SEVERITY_BORDER: Record<string, string> = {
   predicted_breach: "border-orange-500",
   active_breach:    "border-red-500",
   cold_breach:      "border-blue-400",
+  recovering:      "border-teal-400",
+  unknown:         "border-gray-500",
 };
 
 const SEVERITY_TEMP_COLOR: Record<string, string> = {
@@ -16,6 +18,8 @@ const SEVERITY_TEMP_COLOR: Record<string, string> = {
   predicted_breach: "text-orange-400",
   active_breach:    "text-red-400",
   cold_breach:      "text-blue-400",
+  recovering:      "text-teal-400",
+  unknown:         "text-gray-400",
 };
 
 const SEVERITY_LABEL: Record<string, string> = {
@@ -24,11 +28,14 @@ const SEVERITY_LABEL: Record<string, string> = {
   predicted_breach: "⚠ Breach imminent",
   active_breach:    "🚨 ACTIVE BREACH",
   cold_breach:      "❄️ EXCESSIVE COOLING",
+  recovering:      "Recovering — observing safe dwell",
+  unknown:         "Unknown / stale telemetry",
 };
 
 const CAUSE_LABEL: Record<string, string> = {
   normal_operation:    "",
-  refrigeration_failure: "Fridge failure",
+  refrigeration_failure: "Unconfirmed cooling issue (legacy)",
+  suspected_cooling_issue: "Suspected cooling issue",
   door_open:           "Door open",
   excessive_cooling:   "Over-cooled",
 };
@@ -49,13 +56,13 @@ export default function VehicleCard({ vehicle: v, onClick }: { vehicle: Vehicle;
 
   // ETA to breach: how many minutes at current rate until deviation hits threshold
   const etaMinutes =
-    severity === "predicted_breach" && rate > 0
-      ? Math.max(0, (BREACH_THRESHOLD - deviation) / rate)
+    severity === "predicted_breach" && v.trend_ready
+      ? v.predicted_breach_minutes
       : null;
 
   const deviationStr =
     v.deviation != null
-      ? `${v.deviation >= 0 ? "+" : ""}${v.deviation.toFixed(1)}°C above target`
+      ? `${Math.abs(v.deviation).toFixed(1)}°C ${v.deviation < 0 ? "below" : "above"} target`
       : "—";
 
   const causeStr = CAUSE_LABEL[v.cause ?? ""] ?? "";
@@ -78,6 +85,7 @@ export default function VehicleCard({ vehicle: v, onClick }: { vehicle: Vehicle;
       <div className="text-xs text-gray-400 capitalize">
         {v.cargo_type?.replace(/_/g, " ") ?? "—"}
       </div>
+      {v.simulated && <div className="text-[10px] text-blue-300">Synthetic temperature demo</div>}
 
       {/* Current temperature — big */}
       <div className={`text-2xl font-mono font-bold leading-tight ${tempColor}`}>
@@ -102,7 +110,7 @@ export default function VehicleCard({ vehicle: v, onClick }: { vehicle: Vehicle;
       </div>
 
       {/* Rising rate */}
-      {rate > 0.1 && (
+      {v.trend_ready && rate > 0.1 && (
         <div className="text-xs text-orange-400 font-semibold">
           ↑ {rate.toFixed(2)} °C/min rising
         </div>
@@ -111,7 +119,7 @@ export default function VehicleCard({ vehicle: v, onClick }: { vehicle: Vehicle;
       {/* ETA to breach (predicted only) */}
       {etaMinutes !== null && (
         <div className="text-xs font-bold text-orange-300">
-          ⏱ Breach in ~{etaMinutes < 1 ? "<1" : etaMinutes.toFixed(0)} min
+          ⏱ Limit in ~{etaMinutes < 1 ? "<1" : etaMinutes.toFixed(0)} min if trend continues
         </div>
       )}
 

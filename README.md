@@ -2,7 +2,7 @@
 
 **Configure 2026 Hackathon** — Real-time cold-chain compliance monitoring powered by Condense.
 
-Predicts refrigeration failures *before* a breach occurs, classifies the root cause (unit failure vs door incident), and auto-generates tamper-evident compliance documents — all through a live Condense streaming pipeline.
+Provides event-time temperature-excursion early warnings, unconfirmed suspected causes, and durable incident evidence through a Condense-hosted Kafka application. Demo temperature profiles are synthetic, not validated pharmaceutical limits. Evidence is not certified compliance or tamper-evident storage.
 
 ---
 
@@ -22,11 +22,11 @@ Kafka input topics
   ▼
 ╔══════════════════════════════════════╗
 ║          Condense Pipeline           ║
-║  1. Sliding-window rate-of-change    ║
-║  2. Door-state join                  ║
-║  3. Severity classification          ║
-║  4. Alert filter                     ║
-║  5. GPS enrichment                   ║
+║  Shared v2 Kafka application         ║
+║  Event-time temperature trend       ║
+║  Incident and recovery state        ║
+║  Durable state + output routing     ║
+║  Door/GPS inputs: local runner only ║
 ╚══════════════════════════════════════╝
   │
   ▼
@@ -52,7 +52,7 @@ The simulator auto-injects these events (time from start):
 | t+360s | V005 | Door closes — temperature starts recovering |
 | t+600s | V003 | Unit repaired — recovering to setpoint |
 
-At t+120s you should see the pipeline classify V003 as `warning`, then `predicted_breach` within ~90s (breach predicted 6 minutes out), and finally `active_breach` once temperature deviation ≥ 2°C. A compliance document is auto-generated when severity returns to `normal`.
+With the dedicated simulator, V003 warms after t+120s. Warnings and projections depend on actual event-time coverage and the configured horizon; do not hard-code a six-minute lead-time claim. After an actual excursion, evidence is generated only after a confirmed safe recovery dwell. Telematics demo inputs have different, uncontrolled trajectories.
 
 ---
 
@@ -64,7 +64,7 @@ configure-2026/
 ├── processor/      Python — dev fallback that mirrors the Condense pipeline
 ├── api/            FastAPI — consumes Condense output, serves SSE + REST
 ├── dashboard/      Next.js — live vehicle map, alert feed, compliance viewer
-├── condense/       Pipeline YAML + step-by-step setup guide
+├── condense/       Shared rules, application runner, deployment guide and conceptual pipeline YAML
 └── README.md
 ```
 
@@ -82,10 +82,10 @@ configure-2026/
 
 ```bash
 cp simulator/.env.example simulator/.env
-cp processor/.env.example processor/.env
-cp api/.env.example api/.env
 cp dashboard/.env.local.example dashboard/.env.local
-# Edit each file and set KAFKA_PASSWORD
+# Create processor/.env and api/.env with the same Kafka variables
+# as simulator/.env; set PORT=8000 in api/.env if needed.
+# Edit local files and set KAFKA_PASSWORD; never commit secret values.
 ```
 
 ### 2. Install Python dependencies
@@ -104,10 +104,7 @@ cd dashboard && npm install
 
 ### 4. Configure Condense
 
-Follow `condense/setup.md` to:
-1. Create the six Kafka topics
-2. Configure the five-stage pipeline
-3. Wire the three output sinks
+Follow `condense/setup.md`. The deployable Kafka application is `condense/application_main.py` **plus `condense/coldchain.py`** and `condense/requirements.txt`. The YAML is a conceptual design, not an importable deployment or a description of the current runtime.
 
 ### 5. Start services (four terminals)
 
@@ -175,7 +172,34 @@ API health: http://localhost:8000/health
 
 ## Limitations and next steps
 
-- Vehicle routes are simulated (London waypoints) — a production version would ingest real GPS via MQTT or HTTP
+- The dedicated simulator uses synthetic London waypoints. Telematics input retains its original GPS; it does not carry depot/stop schedules. Real deployments need licensed cargo-temperature sensors rather than engine-temperature mapping.
 - Compliance documents are written to Kafka; a production system would archive them to object storage and generate signed PDFs
-- The Condense pipeline uses generic YAML notation — adapt field names to Condense's exact DSL if it differs
+- The YAML is a conceptual design only; deploy the Python application with its shared module and a persistent volume using the platform's supported application mechanism.
 - Weather API enrichment (ambient temperature) is not yet wired — would improve root-cause accuracy for summer/winter scenarios
+
+## Event-time rules and durable incidents (v2)
+
+- Both runners use `condense/coldchain.py`: a real 60-second event-time window, least-squares temperature trend, at least 30 seconds of sample coverage, and no gaps exceeding 20 seconds.
+- Upper-limit predictions require a positive trend and estimated crossing within 10 minutes. Stale observations (over 45 seconds old) never support predictions. Duplicate and late measurements do not rewind keyed state.
+- An actual hot/cold excursion stays open through `recovering` until 30 seconds of contiguous, fresh readings remain within hysteresis margins. Mixed excursions preserve both minimum and maximum temperature and their original excursion type.
+- Telematics `engineTemp - 100` is explicitly labelled `synthetic_engine_temp_mapping`. Absent door and refrigeration observations remain unknown. Original GPS is retained; there is no implicit UK coordinate rewrite. Depots/stops are not inferred.
+- Stable incident IDs and full transitions are generated by the processor. Every telemetry update carries the current incident snapshot. The API persists vehicles, incidents, alerts, evidence and 30 minutes of event-time chart history in SQLite. Browser refreshes do not reconstruct incidents from a truncated alert list.
+- `PROCESSOR_STATE_DB` defaults to `coldchain_processor.sqlite3` in the runner's working directory. `API_STATE_DB` defaults to `api/coldchain_api.sqlite3`. These local files are ignored by Git. Use **one processor replica and one API replica**, and persistent disks for both databases. SQLite is not distributed checkpointing.
+- Processor state and pending outputs are committed together. Outputs are delivered before Kafka offsets are committed; interrupted deliveries can replay stable IDs, which the API deduplicates. Do not run the local processor and the Condense application together.
+- The dashboard distinguishes its SSE connection from fresh telemetry. A vehicle without a measurement for 45 seconds is unknown/stale; stale vehicles, recovering vehicles, and cold excursions can never produce “All normal”.
+- On upgrade, stop old processors, redeploy the application with the shared module, restart the API, and refresh the dashboard. Historical Kafka records without v2 provenance have unverified causes/trends and are not used to reconstruct authoritative incidents. New durable histories start with v2 output; old lost in-memory history cannot be recovered automatically.
+
+### Checks
+
+From the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+From `dashboard/`:
+
+```powershell
+npm test
+npx tsc --noEmit --incremental false
+```

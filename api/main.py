@@ -1,187 +1,179 @@
-"""
-ColdChain Intelligence API
-Consumes Condense output topics and streams real-time data to the dashboard
-via Server-Sent Events (SSE) and REST endpoints.
-"""
+"""Persist processed output and serve canonical live dashboard state."""
 
 import asyncio
 import json
 import os
-from collections import deque
-from threading import Thread
+import sys
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import Event, RLock, Thread
 
 from confluent_kafka import Consumer
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from api.storage import Store, timestamp_seconds
+
 load_dotenv()
-
-BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093")
-USERNAME  = os.getenv("KAFKA_USERNAME", "git-configure")
-PASSWORD  = os.getenv("KAFKA_PASSWORD", "")
-PREFIX    = os.getenv("TEAM_PREFIX", "git-configure_")
-
-OUT_ALERTS     = f"{PREFIX}cold-chain.alerts"
-OUT_COMPLIANCE = f"{PREFIX}cold-chain.compliance"
-OUT_TELEMETRY  = f"{PREFIX}cold-chain.telemetry"
-
-KAFKA_CFG = {
-    "bootstrap.servers": BOOTSTRAP,
-    "security.protocol": "SASL_PLAINTEXT",
-    "sasl.mechanism": "SCRAM-SHA-512",
-    "sasl.username": USERNAME,
-    "sasl.password": PASSWORD,
-    "group.id": f"{PREFIX}api-server",
-    "auto.offset.reset": "latest",
-    "enable.auto.commit": True,
-}
-
-# ── In-memory state ────────────────────────────────────────────────────────────
-
-vehicles: dict[str, dict] = {}
-alerts: deque = deque(maxlen=100)
-compliance_docs: deque = deque(maxlen=50)
-
-# SSE broadcast — each connected client gets its own queue
+PREFIX = os.getenv("TEAM_PREFIX", "git-configure_")
 subscribers: set[asyncio.Queue] = set()
-_loop: asyncio.AbstractEventLoop | None = None
+runtime_lock = RLock()
+runtime = {"kafka_status": "waiting", "last_received_at": None, "last_error": None}
+store = None
 
 
-async def _broadcast(event: dict):
-    dead = set()
-    for q in subscribers:
-        try:
-            q.put_nowait(event)
-        except asyncio.QueueFull:
-            dead.add(q)
-    subscribers.difference_update(dead)
+def stream_status():
+    with runtime_lock:
+        result = dict(runtime)
+    values = store.records("vehicles") if store else []
+    result["last_event_time"] = max((v["last_updated"] for v in values), key=timestamp_seconds, default=None)
+    result["stale_after_seconds"] = 45
+    def fresh(value):
+        return value is not None and -5 <= time.time() - timestamp_seconds(value) <= 45
+    result["telemetry_live"] = (result["kafka_status"] == "receiving"
+                                and fresh(result["last_received_at"]) and fresh(result["last_event_time"]))
+    return result
 
 
-# ── Kafka consumer thread ──────────────────────────────────────────────────────
-
-def kafka_thread():
-    consumer = Consumer(KAFKA_CFG)
-    consumer.subscribe([OUT_ALERTS, OUT_COMPLIANCE, OUT_TELEMETRY])
-    print(f"[api] Subscribed to {PREFIX}cold-chain.{{telemetry,alerts,compliance}}")
-
-    while True:
-        msg = consumer.poll(1.0)
-        if msg is None or msg.error():
-            continue
-        try:
-            data  = json.loads(msg.value().decode())
-            tag   = msg.topic().rsplit(".", 1)[-1]   # "alerts" | "compliance" | "telemetry"
-
-            if tag == "telemetry":
-                vid = data.get("vehicle_id")
-                if vid and data.get("temperature_celsius") is not None:
-                    vehicles[vid] = {
-                        "vehicle_id":            vid,
-                        "vehicle_name":          data.get("vehicle_name"),
-                        "cargo_type":            data.get("cargo_type"),
-                        "latitude":              data.get("latitude"),
-                        "longitude":             data.get("longitude"),
-                        "temperature_celsius":   data.get("temperature_celsius"),
-                        "setpoint_celsius":      data.get("setpoint_celsius"),
-                        "min_allowed_celsius":   data.get("min_allowed_celsius"),
-                        "max_allowed_celsius":   data.get("max_allowed_celsius"),
-                        "deviation":             data.get("deviation"),
-                        "severity":              data.get("severity", "normal"),
-                        "cause":                 data.get("cause", "normal_operation"),
-                        "rate_of_change_per_min": data.get("rate_of_change_per_min", 0),
-                        "last_updated":          data.get("timestamp"),
-                    }
-            elif tag == "alerts":
-                alerts.appendleft(data)
-            elif tag == "compliance":
-                compliance_docs.appendleft(data)
-
-            asyncio.run_coroutine_threadsafe(
-                _broadcast({"type": tag, "data": data}),
-                _loop,
-            )
-        except Exception as exc:
-            print(f"[api] Processing error: {exc}")
+async def broadcast(event):
+    for queue in list(subscribers):
+        if queue.full():
+            # End a slow stream; EventSource reconnects and gets durable snapshot.
+            subscribers.discard(queue)
+            while not queue.empty():
+                queue.get_nowait()
+            queue.put_nowait(None)
+        else:
+            queue.put_nowait(event)
 
 
-# ── FastAPI app ────────────────────────────────────────────────────────────────
+def kafka_thread(loop, stopping):
+    def kafka_error(error):
+        with runtime_lock:
+            runtime.update(kafka_status="error", last_error=str(error))
 
-app = FastAPI(title="ColdChain Intelligence API", version="1.0")
+    config = {
+        "bootstrap.servers": os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093"),
+        "security.protocol": os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT"),
+        "sasl.mechanism": "SCRAM-SHA-512", "sasl.username": os.getenv("KAFKA_USERNAME", "git-configure"),
+        "sasl.password": os.getenv("KAFKA_PASSWORD", ""),
+        "group.id": f"{PREFIX}api-server", "auto.offset.reset": "latest",
+        "enable.auto.commit": False, "error_cb": kafka_error,
+    }
+    consumer = None
+    try:
+        consumer = Consumer(config)
+        consumer.subscribe([f"{PREFIX}cold-chain.{suffix}" for suffix in ("telemetry", "alerts", "compliance")])
+        while not stopping.is_set():
+            message = consumer.poll(1)
+            if message is None:
+                continue
+            if message.error():
+                kafka_error(message.error())
+                continue
+            try:
+                payload = json.loads(message.value().decode())
+                received_at = datetime.now(timezone.utc).isoformat()
+                events = store.ingest(message.topic().rsplit(".", 1)[-1], payload, received_at)
+            except (ValueError, UnicodeDecodeError, KeyError, TypeError) as exc:
+                print(f"[api] Rejected record at offset {message.offset()}: {exc}")
+                consumer.commit(message=message, asynchronous=False)
+                continue
+            # SQLite transaction completed before committing the Kafka offset.
+            consumer.commit(message=message, asynchronous=False)
+            with runtime_lock:
+                runtime.update(kafka_status="receiving", last_received_at=received_at, last_error=None)
+            for event in events:
+                asyncio.run_coroutine_threadsafe(broadcast(event), loop)
+    except Exception as exc:
+        kafka_error(exc)
+        print(f"[api] Kafka consumer stopped: {exc}")
+    finally:
+        if consumer:
+            consumer.close()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+@asynccontextmanager
+async def lifespan(_app):
+    global store
+    store = Store(os.getenv("API_STATE_DB", str(Path(__file__).with_name("coldchain_api.sqlite3"))))
+    with runtime_lock:
+        runtime.update(kafka_status="waiting", last_received_at=None, last_error=None)
+    stopping = Event()
+    thread = Thread(target=kafka_thread, args=(asyncio.get_running_loop(), stopping), daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopping.set()
+        await asyncio.to_thread(thread.join, 10)
+        # Do not close SQLite underneath a consumer still returning from network I/O.
+        if not thread.is_alive():
+            store.close()
 
 
-@app.on_event("startup")
-async def startup():
-    global _loop
-    _loop = asyncio.get_event_loop()
-    Thread(target=kafka_thread, daemon=True).start()
+app = FastAPI(title="ColdChain Intelligence API", version="2.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "vehicles": len(vehicles), "alerts": len(alerts)}
+    status = stream_status()
+    return {"status": "ok" if status["telemetry_live"] else "degraded", **status,
+            "vehicles": len(store.records("vehicles"))}
 
 
 @app.get("/api/vehicles")
 def get_vehicles():
-    return list(vehicles.values())
+    return store.records("vehicles")
+
+
+@app.get("/api/incidents")
+def get_incidents():
+    return store.records("incidents")
 
 
 @app.get("/api/alerts")
-def get_alerts(limit: int = 20):
-    return list(alerts)[:limit]
+def get_alerts(limit: int = Query(100, ge=1, le=1000)):
+    return store.records("alerts", limit)
 
 
 @app.get("/api/compliance")
-def get_compliance(limit: int = 10):
-    return list(compliance_docs)[:limit]
+def get_compliance(limit: int = Query(100, ge=1, le=1000)):
+    return store.records("compliance", limit)
 
 
 @app.get("/events")
 async def sse():
-    """Server-Sent Events stream — delivers snapshot then live events."""
-    q: asyncio.Queue = asyncio.Queue(maxsize=200)
-    subscribers.add(q)
+    queue = asyncio.Queue(maxsize=200)
+    subscribers.add(queue)
 
     async def stream():
-        # Initial state snapshot so the UI loads immediately
-        snapshot = {
-            "type": "snapshot",
-            "data": {
-                "vehicles":   list(vehicles.values()),
-                "alerts":     list(alerts)[:20],
-                "compliance": list(compliance_docs)[:10],
-            },
-        }
-        yield f"data: {json.dumps(snapshot)}\n\n"
-
         try:
+            yield f"data: {json.dumps({'type': 'snapshot', 'data': {**store.snapshot(), 'stream_status': stream_status()}})}\n\n"
+            last_status = time.monotonic()
             while True:
                 try:
-                    event = await asyncio.wait_for(q.get(), timeout=25)
+                    event = await asyncio.wait_for(queue.get(), timeout=5)
+                    if event is None:
+                        return
                     yield f"data: {json.dumps(event)}\n\n"
                 except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
+                    pass
+                if time.monotonic() - last_status >= 5:
+                    yield f"data: {json.dumps({'type': 'stream_status', 'data': stream_status()})}\n\n"
+                    last_status = time.monotonic()
         finally:
-            subscribers.discard(q)
+            subscribers.discard(queue)
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control":    "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection":       "keep-alive",
-        },
-    )
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive",
+    })
 
 
 if __name__ == "__main__":

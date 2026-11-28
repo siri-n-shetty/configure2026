@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Vehicle, TempReading } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
+import { isFresh } from "../lib/status";
 
 interface Props {
   vehicle: Vehicle;
@@ -16,6 +17,8 @@ const SEVERITY_COLOR: Record<string, string> = {
   predicted_breach: "#f97316",
   active_breach:    "#ef4444",
   cold_breach:      "#3b82f6",
+  recovering:      "#2dd4bf",
+  unknown:         "#9ca3af",
 };
 
 const SEVERITY_LABEL: Record<string, string> = {
@@ -24,11 +27,14 @@ const SEVERITY_LABEL: Record<string, string> = {
   predicted_breach: "Breach imminent",
   active_breach:    "Active breach",
   cold_breach:      "Excessive cooling",
+  recovering:      "Recovering — confirming safe dwell",
+  unknown:         "Unknown / stale telemetry",
 };
 
 const CAUSE_DISPLAY: Record<string, string> = {
-  refrigeration_failure: "Cooling degradation",
-  door_open:             "Door left open",
+  refrigeration_failure: "Unconfirmed cooling issue (legacy)",
+  suspected_cooling_issue: "Suspected cooling issue; cause unconfirmed",
+  door_open:             "Door-associated excursion (not proven causal)",
   normal_operation:      "No issue detected",
   excessive_cooling:     "Excessive cooling",
   unknown:               "Under investigation",
@@ -41,6 +47,7 @@ function shipmentId(vehicleId: string) {
 function telemetryAge(lastUpdated: string | null): string {
   if (!lastUpdated) return "Unknown";
   const diff = Math.floor((Date.now() - new Date(lastUpdated).getTime()) / 1000);
+  if (!Number.isFinite(diff) || diff < -5) return "Invalid / future measurement time";
   if (diff < 2)  return "Just updated";
   if (diff < 60) return `Updated ${diff}s ago`;
   return `Updated ${Math.floor(diff / 60)}m ago`;
@@ -49,11 +56,11 @@ function telemetryAge(lastUpdated: string | null): string {
 function excursionDuration(history: TempReading[], now: number): string | null {
   if (history.length === 0) return null;
   const last = history[history.length - 1];
-  if (last.severity !== "active_breach") return null;
+  if (!["active_breach", "cold_breach", "recovering"].includes(last.severity)) return null;
   // Walk backwards to find the continuous breach start
   let startTs = last.ts;
   for (let i = history.length - 2; i >= 0; i--) {
-    if (history[i].severity === "active_breach") startTs = history[i].ts;
+    if (["active_breach", "cold_breach", "recovering"].includes(history[i].severity)) startTs = history[i].ts;
     else break;
   }
   const secs  = Math.floor((now - startTs) / 1000);
@@ -86,14 +93,22 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
     return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  const severity      = v.severity ?? "normal";
+  const fresh         = isFresh(v.last_updated, now) && v.severity !== "unknown";
+  const severity      = fresh ? v.severity : "unknown";
   const statusColor   = SEVERITY_COLOR[severity] ?? "#9ca3af";
   const statusLabel   = SEVERITY_LABEL[severity] ?? severity;
   const cause         = CAUSE_DISPLAY[v.cause ?? ""] ?? v.cause ?? "—";
   const allowedMin    = v.min_allowed_celsius ?? (v.setpoint_celsius - 5);
   const allowedMax    = v.max_allowed_celsius ?? (v.setpoint_celsius + 2);
-  const duration      = excursionDuration(history, now);
+  const observedUntil = fresh ? now : Date.parse(v.last_updated ?? "");
+  const breachStart = v.incident?.breach_start;
+  const duration = breachStart && v.incident?.status === "open"
+    ? (() => {
+        const secs = Math.max(0, Math.floor((observedUntil - Date.parse(breachStart)) / 1000));
+        return `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+      })() : excursionDuration(history, observedUntil);
   const freshness     = telemetryAge(v.last_updated);
+  const projectionRate = fresh && v.trend_ready && severity !== "recovering" ? v.rate_of_change_per_min : 0;
 
   return (
     <div
@@ -137,12 +152,15 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
         {/* ── Stats ───────────────────────────────────────────────────── */}
         <div className="px-5 pt-3 pb-1">
           <Row
-            label="Current temperature"
+            label={fresh ? "Current temperature" : "Last observed temperature"}
             value={v.temperature_celsius != null ? `${v.temperature_celsius.toFixed(1)}°C` : "—"}
             valueClass={
               severity === "active_breach"    ? "text-red-400 text-lg font-mono" :
               severity === "predicted_breach" ? "text-orange-400 text-lg font-mono" :
               severity === "warning"          ? "text-yellow-400 text-lg font-mono" :
+              severity === "cold_breach"      ? "text-blue-400 text-lg font-mono" :
+              severity === "recovering"       ? "text-teal-400 text-lg font-mono" :
+              severity === "unknown"          ? "text-gray-400 text-lg font-mono" :
               "text-green-400 text-lg font-mono"
             }
           />
@@ -153,7 +171,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
           />
           {duration ? (
             <Row
-              label="Excursion duration"
+              label={fresh ? "Incident observation duration" : "Duration at last observation"}
               value={duration}
               valueClass="text-red-400 font-mono tabular-nums"
             />
@@ -165,7 +183,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
               v.cause === "normal_operation" ? "text-gray-400" : "text-orange-300"
             }
           />
-          {v.rate_of_change_per_min > 0.1 && (
+          {projectionRate > 0.1 && (
             <Row
               label="Rate of rise"
               value={`${v.rate_of_change_per_min.toFixed(2)} °C / min`}
@@ -177,6 +195,10 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
             value={freshness}
             valueClass="text-gray-400"
           />
+          <Row label="Door observation" value={v.door_state ?? "unknown"} valueClass="text-gray-300" />
+          <Row label="Refrigeration observation" value={v.refrigeration_state ?? "unknown"} valueClass="text-gray-300" />
+          <Row label="Temperature source" value={v.temperature_source?.replace(/_/g, " ") ?? "Unverified"} valueClass="text-blue-300" />
+          {v.simulated && <p className="text-xs text-blue-300 py-2">Synthetic demo measurements and configured demo bounds. Not validated cargo or regulatory evidence.</p>}
         </div>
 
         {/* ── Chart ───────────────────────────────────────────────────── */}
@@ -187,7 +209,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
               <span className="flex items-center gap-1">
                 <span className="inline-block w-4 h-0.5 bg-blue-400" /> Actual
               </span>
-              {v.rate_of_change_per_min > 0.1 && (
+              {projectionRate > 0.1 && (
                 <span className="flex items-center gap-1">
                   <span className="inline-block w-4 h-0.5 bg-orange-400 opacity-70 border-dashed" style={{borderTop: "2px dashed #f97316", height: 0}} /> Projected
                 </span>
@@ -203,12 +225,13 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
             setpoint={v.setpoint_celsius}
             minAllowed={allowedMin}
             maxAllowed={allowedMax}
-            currentRate={v.rate_of_change_per_min ?? 0}
+            currentRate={projectionRate}
           />
 
           <p className="text-xs text-gray-600 mt-1 text-center">
-            {history.length} readings · last {Math.round((history.length * 5) / 60)} min
+            {history.length} readings · {history.length > 1 ? ((history[history.length - 1].ts - history[0].ts) / 60_000).toFixed(1) : "0"} min observed
           </p>
+          {projectionRate > 0.1 && <p className="text-xs text-orange-300 text-center mt-2">Projection assumes the current trend continues; not a failure diagnosis.</p>}
         </div>
       </div>
     </div>

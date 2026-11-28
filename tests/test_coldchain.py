@@ -1,0 +1,266 @@
+import json
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+from condense.coldchain import Engine, iso, normalize, trend
+from api.storage import Store
+
+BASE = 1_800_000_000
+
+
+def reading(offset, temp=-20, **extra):
+    return {
+        "vehicle_id": "TEST-7", "vehicle_name": "Test truck", "cargo_type": "synthetic",
+        "timestamp": iso(BASE + offset), "temperature_celsius": temp,
+        "setpoint_celsius": -20, **extra,
+    }
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = Engine(":memory:")
+
+    def tearDown(self):
+        self.engine.close()
+
+    def feed(self, temps):
+        return [self.engine.process(reading(i * 5, t), now=BASE + i * 5) for i, t in enumerate(temps)]
+
+    def test_cold_recovery_is_not_a_new_predicted_breach(self):
+        outputs = self.feed([-27] * 3 + [-24] * 10)
+        states = [o["telemetry"]["severity"] for o in outputs]
+        self.assertIn("recovering", states)
+        self.assertNotIn("predicted_breach", states)
+        evidence = next(o["evidence"] for o in outputs if o["evidence"])
+        self.assertEqual(evidence["incident_type"], "cold_breach_resolved")
+        self.assertEqual(evidence["min_temperature"], -27)
+        self.assertEqual(evidence["cause"], "excessive_cooling")
+
+    def test_hot_recovery_uses_actual_peak_and_keeps_cause(self):
+        outputs = self.feed([-16, -12, -15] + [-20] * 10)
+        evidence = next(o["evidence"] for o in outputs if o["evidence"])
+        self.assertEqual(evidence["max_temperature"], -12)
+        self.assertEqual(evidence["cause"], "suspected_cooling_issue")
+        self.assertEqual(evidence["regulatory_risk"], "UNASSESSED")
+
+    def test_mixed_excursion_keeps_both_extrema(self):
+        outputs = self.feed([-27, -10] + [-20] * 10)
+        evidence = next(o["evidence"] for o in outputs if o["evidence"])
+        self.assertEqual(evidence["incident_type"], "mixed_excursion_resolved")
+        self.assertEqual((evidence["min_temperature"], evidence["max_temperature"]), (-27, -10))
+
+    def test_single_safe_reading_does_not_resolve_incident(self):
+        outputs = self.feed([-15, -20, -15])
+        self.assertEqual(outputs[1]["telemetry"]["severity"], "recovering")
+        self.assertFalse(any(o["evidence"] for o in outputs))
+
+    def test_recovery_requires_contiguous_observations(self):
+        self.engine.process(reading(0, -15), now=BASE)
+        self.engine.process(reading(5, -20), now=BASE + 5)
+        later = self.engine.process(reading(100, -20), now=BASE + 100)
+        self.assertEqual(later["telemetry"]["severity"], "recovering")
+        self.assertIsNone(later["evidence"])
+
+    def test_telematics_mapping_is_labelled_and_missing_sensors_unknown(self):
+        msg = normalize({"vehicleId": "7", "engineTemp": 80, "timestamp": BASE,
+                         "location": {"lat": 0, "lon": 0}, "speed": 12})
+        self.assertEqual(msg["temperature_celsius"], -20)
+        self.assertTrue(msg["simulated"])
+        self.assertEqual(msg["temperature_source"], "synthetic_engine_temp_mapping")
+        self.assertEqual(msg["door_state"], "unknown")
+        self.assertIsNone(msg["door_open"])
+        self.assertEqual(msg["refrigeration_state"], "unknown")
+        self.assertEqual((msg["latitude"], msg["longitude"]), (0, 0))
+
+    def test_bad_timestamp_missing_temperature_and_nan_are_rejected(self):
+        for overrides in ({"timestamp": "bad"}, {"timestamp": "2026-01-01T12:00:00"},
+                          {"timestamp": None}, {"temperature_celsius": float("nan")},
+                          {"temperature_celsius": None}, {"vehicle_id": ""}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                self.engine.process(reading(0, **overrides), now=BASE)
+
+    def test_unix_milliseconds_and_iso_timestamps_normalize_equally(self):
+        self.assertEqual(normalize(reading(0, timestamp=BASE * 1000))["timestamp"], iso(BASE))
+
+    def test_future_measurement_timestamp_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.engine.process(reading(60), now=BASE)
+
+    def test_duplicate_and_late_samples_do_not_rewind_state(self):
+        first = self.engine.process(reading(10, -15), now=BASE + 10)
+        self.assertIsNone(self.engine.process(reading(10, -15), now=BASE + 10))
+        self.assertIsNone(self.engine.process(reading(5, -30), now=BASE + 10))
+        following = self.engine.process(reading(15, -14), now=BASE + 15)
+        self.assertEqual(first["telemetry"]["incident"]["incident_id"], following["telemetry"]["incident"]["incident_id"])
+        self.assertEqual(following["telemetry"]["incident"]["min_temperature"], -15)
+
+    def test_reused_explicit_event_id_is_deduplicated_even_with_new_timestamp(self):
+        self.engine.process(reading(0, -15, event_id="same"), now=BASE)
+        self.assertIsNone(self.engine.process(reading(5, -10, event_id="same"), now=BASE + 5))
+
+    def test_same_event_id_on_different_vehicles_does_not_overwrite_outbox(self):
+        self.engine.process(reading(0, event_id="same"), now=BASE)
+        self.engine.process(reading(0, vehicle_id="OTHER", event_id="same"), now=BASE)
+        self.assertEqual(len(self.engine.pending()), 2)
+
+    def test_separate_door_observation_expires_to_unknown(self):
+        with patch("condense.coldchain.time.time", return_value=BASE):
+            self.engine.update_sensor("TEST-7", iso(BASE), "door_state", "open")
+        known = self.engine.process(reading(5, -15), now=BASE + 5)
+        self.assertEqual(known["telemetry"]["door_state"], "open")
+        self.assertEqual(known["telemetry"]["cause"], "door_open")
+        expired = self.engine.process(reading(50, -15), now=BASE + 50)
+        self.assertEqual(expired["telemetry"]["door_state"], "unknown")
+
+    def test_event_time_trend_not_processing_speed(self):
+        outputs = []
+        for offset in range(0, 61, 5):
+            outputs.append(self.engine.process(reading(offset, -19 + offset / 60 * 0.4), now=BASE + 60))
+        self.assertAlmostEqual(outputs[-1]["telemetry"]["rate_of_change_per_min"], 0.4)
+        self.assertTrue(outputs[-1]["telemetry"]["trend_ready"])
+        self.assertEqual(outputs[-1]["telemetry"]["severity"], "predicted_breach")
+
+    def test_far_away_limit_is_warning_not_predicted_breach(self):
+        outputs = [self.engine.process(reading(o, -24 + o / 60 * 0.4), now=BASE + o) for o in range(0, 61, 5)]
+        self.assertEqual(outputs[-1]["telemetry"]["severity"], "warning")
+
+    def test_stale_data_never_supports_projection(self):
+        for offset in range(0, 61, 5):
+            last = self.engine.process(reading(offset, -19 + offset / 60 * 0.4), now=BASE + 300)
+        self.assertFalse(last["telemetry"]["trend_ready"])
+        self.assertIsNone(last["telemetry"]["predicted_breach_minutes"])
+
+    def test_true_sliding_window_and_gap_detection(self):
+        for offset in range(0, 121, 5):
+            self.engine.process(reading(offset), now=BASE + offset)
+        state = self.engine._state("TEST-7")
+        self.assertEqual(state["history"][0][0], BASE + 60)
+        self.assertEqual(trend([[0, -20], [10, -19], [60, -18]]), (0.0, False))
+
+    def test_incident_extrema_update_without_new_alert(self):
+        first, second = self.feed([-15, -10])
+        self.assertIsNone(second["alert"])
+        self.assertEqual(second["telemetry"]["incident"]["max_temperature"], -10)
+        self.assertEqual(len(second["telemetry"]["incident"]["events"]), 1)
+
+
+class PersistenceTests(unittest.TestCase):
+    def setUp(self):
+        root = str(Path(os.environ["LOCALAPPDATA"]) / "Temp" / "opencode") if os.name == "nt" else None
+        self.temp = tempfile.TemporaryDirectory(dir=root)
+        self.processor_path = str(Path(self.temp.name) / "processor.sqlite3")
+        self.api_path = str(Path(self.temp.name) / "api.sqlite3")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_processor_restart_preserves_incident_and_outbox(self):
+        engine = Engine(self.processor_path)
+        first = engine.process(reading(0, -15), now=BASE)
+        identity = first["telemetry"]["incident"]["incident_id"]
+        engine.close()
+        engine = Engine(self.processor_path)
+        self.assertEqual(engine.pending()[0][1], first)
+        second = engine.process(reading(5, -10), now=BASE + 5)
+        self.assertEqual(second["telemetry"]["incident"]["incident_id"], identity)
+        self.assertEqual(second["telemetry"]["incident"]["max_temperature"], -10)
+        for event_id, _ in engine.pending():
+            engine.acknowledge(event_id)
+        self.assertEqual(engine.pending(), [])
+        engine.close()
+
+    def test_api_restart_preserves_incidents_history_and_latest_timestamp(self):
+        engine = Engine(":memory:")
+        store = Store(self.api_path)
+        first = engine.process(reading(0, -15), now=BASE)
+        second = engine.process(reading(5, -10), now=BASE + 5)
+        for output in (first, second):
+            store.ingest("telemetry", output["telemetry"], iso(BASE + 5))
+        store.close()
+        store = Store(self.api_path)
+        snap = store.snapshot()
+        self.assertEqual(len(snap["incidents"]), 1)
+        self.assertEqual(snap["incidents"][0]["max_temperature"], -10)
+        self.assertEqual(snap["vehicles"][0]["last_updated"], iso(BASE + 5))
+        self.assertEqual(len(snap["temp_history"]["TEST-7"]), 2)
+        self.assertEqual(store.ingest("telemetry", first["telemetry"], iso(BASE + 5)), [])
+        self.assertEqual(store.ingest("telemetry", second["telemetry"], iso(BASE + 5)), [])
+        self.assertEqual(store.snapshot(), snap)
+        store.close()
+        engine.close()
+
+    def test_zero_temperature_is_persisted_and_alerts_deduplicated(self):
+        engine = Engine(":memory:")
+        store = Store(self.api_path)
+        output = engine.process(reading(0, 0), now=BASE)
+        store.ingest("telemetry", output["telemetry"], iso(BASE))
+        self.assertEqual(store.records("vehicles")[0]["temperature_celsius"], 0)
+        self.assertTrue(store.ingest("alerts", output["alert"], iso(BASE)))
+        self.assertEqual(store.ingest("alerts", output["alert"], iso(BASE)), [])
+        store.close()
+        engine.close()
+
+    def test_missing_timestamp_not_silently_replaced_with_receive_time(self):
+        store = Store(self.api_path)
+        with self.assertRaises(ValueError):
+            store.ingest("telemetry", {"vehicle_id": "7", "temperature_celsius": 0}, iso(BASE))
+        self.assertEqual(store.records("vehicles"), [])
+        store.close()
+
+    def test_legacy_payload_cannot_assert_healthy_or_closed_door(self):
+        store = Store(self.api_path)
+        store.ingest("telemetry", {**reading(0), "severity": "normal", "cause": "refrigeration_failure",
+                                  "door_open": False, "trend_ready": True}, iso(BASE))
+        vehicle = store.records("vehicles")[0]
+        self.assertEqual(vehicle["severity"], "unknown")
+        self.assertEqual(vehicle["cause"], "unknown")
+        self.assertIsNone(vehicle["door_open"])
+        self.assertFalse(vehicle["trend_ready"])
+        store.close()
+
+    def test_api_health_and_sse_snapshot_distinguish_connected_from_live(self):
+        import asyncio
+        import api.main as api
+        engine = Engine(":memory:")
+        store = Store(self.api_path)
+        output = engine.process(reading(0), now=BASE)
+        store.ingest("telemetry", output["telemetry"], iso(BASE))
+        original_store = api.store
+        with api.runtime_lock:
+            original_runtime = dict(api.runtime)
+            api.runtime.update(kafka_status="receiving", last_received_at=iso(BASE), last_error=None)
+        api.store = store
+        try:
+            with patch("api.main.time.time", return_value=BASE + 1):
+                self.assertEqual(api.health()["status"], "ok")
+            with patch("api.main.time.time", return_value=BASE + 46):
+                self.assertEqual(api.health()["status"], "degraded")
+                self.assertFalse(api.stream_status()["telemetry_live"])
+
+            async def snapshot():
+                response = await api.sse()
+                stream = response.body_iterator
+                try:
+                    frame = await anext(stream)
+                    return json.loads(frame.removeprefix("data: ").strip())
+                finally:
+                    await stream.aclose()
+            event = asyncio.run(snapshot())
+            self.assertEqual(event["type"], "snapshot")
+            self.assertEqual(event["data"]["vehicles"][0]["last_updated"], iso(BASE))
+            self.assertEqual(len(event["data"]["temp_history"]["TEST-7"]), 1)
+            self.assertIn("stream_status", event["data"])
+        finally:
+            api.store = original_store
+            with api.runtime_lock:
+                api.runtime.clear()
+                api.runtime.update(original_runtime)
+            store.close()
+            engine.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

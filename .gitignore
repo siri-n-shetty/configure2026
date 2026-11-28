@@ -23,3 +23,9 @@ next-env.d.ts
 
 # Local logs
 *.log
+
+# Local durable state and incident history
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal

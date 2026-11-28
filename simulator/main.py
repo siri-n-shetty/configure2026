@@ -47,6 +47,8 @@ producer = Producer({
 
 
 def publish(topic: str, vehicle_id: str, payload: dict):
+    payload = {**payload, "simulated": True, "temperature_source": "synthetic_cargo_sensor",
+               "cargo_profile_source": "configured_demo_bounds"}
     producer.produce(topic, key=vehicle_id.encode(), value=json.dumps(payload).encode())
     producer.poll(0)
 

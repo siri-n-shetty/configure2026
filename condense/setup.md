@@ -1,104 +1,87 @@
-# Condense Setup Guide
+# Condense application setup (v2)
 
-## 1. Create Kafka topics
+## What to deploy
 
-In your Condense workspace, create these six topics (all prefixed `git-configure_`):
+The current implementation is a Kafka-consuming Python application hosted on
+Condense. It does not assume a native window/join DSL or an SDK transform hook.
+`pipeline.yaml` is a conceptual historical graph, not an importable pipeline.
 
-| Topic | Partitions | Retention | Purpose |
-|---|---|---|---|
-| `git-configure_cold-chain.temperature` | 2 | 1h | Raw temp readings (simulator → Condense) |
-| `git-configure_cold-chain.doors` | 2 | 1h | Door open/close events |
-| `git-configure_cold-chain.gps` | 2 | 1h | GPS pings |
-| `git-configure_cold-chain.telemetry` | 2 | 6h | Enriched telemetry (Condense → dashboard) |
-| `git-configure_cold-chain.alerts` | 2 | 24h | Alert events (Condense → dashboard) |
-| `git-configure_cold-chain.compliance` | 2 | 7d | Compliance evidence (long retention) |
+Bundle these files in the application:
 
----
+- `application_main.py` (entry point; run `python application_main.py`)
+- `coldchain.py` (shared pure-Python rules)
+- `requirements.txt` (`kafka-python` dependency)
 
-## 2. Configure the pipeline in Condense
+Use the platform's supported application publishing/deployment flow. Configure
+one replica and a persistent writable disk for `PROCESSOR_STATE_DB`. Confirm
+how Condense mounts that disk before relying on restart persistence. A local
+SQLite database does not survive replacement of an ephemeral container disk.
 
-The pipeline in `pipeline.yaml` defines five transforms. Configure each as a stage in your Condense workspace:
+## Kafka topics
 
-### Stage 1 — Rate of change (`rate-of-change`)
-- **Input**: `git-configure_cold-chain.temperature`
-- **Transform**: Sliding 60-second window grouped by `vehicle_id`
-- **Compute**:
-  - `rate_of_change_per_min = (last_temp - first_temp) / window_seconds * 60`
-  - `window_min_temp = MIN(temperature_celsius)`
-  - `window_max_temp = MAX(temperature_celsius)`
+Create topics through the assigned Kafka management portal, within published
+partition, retention and throughput limits. Use the assigned team prefix for
+all Kafka resources. Current project prefix: `git-configure_`.
 
-### Stage 2 — Door join (`join-temp-door`)
-- **Input**: output of Stage 1 + `git-configure_cold-chain.doors`
-- **Transform**: Stream-table join on `vehicle_id`
-- **Adds**: `door_state` (latest value: `open` or `closed`, default `closed`)
+| Topic suffix (append to prefix) | Role |
+| --- | --- |
+| `cold-chain.temperature` | Telematics or dedicated synthetic cargo input |
+| `cold-chain.telemetry` | Processed state including authoritative incident snapshots |
+| `cold-chain.alerts` | Incident lifecycle transitions |
+| `cold-chain.compliance` | Resolved-excursion evidence, not certified compliance |
+| `cold-chain.doors` | Optional separate input, supported by local runner |
+| `cold-chain.gps` | Optional separate input, supported by local runner |
 
-### Stage 3 — Classification (`classify`)
-- **Input**: output of Stage 2
-- **Transform**: Map (computed fields)
-- **Adds**:
-  - `severity`: `normal` / `warning` / `predicted_breach` / `active_breach`
-  - `cause`: `normal_operation` / `door_open` / `refrigeration_failure`
-  - `predicted_breach_minutes`: time until breach at current rate (nullable)
+The Condense entry point currently consumes **only temperature**. Telematics
+messages contain `vehicleId`, `location`, `engineTemp`, `speed`, `timestamp`;
+they do not prove door state or refrigeration status. No stop or depot metadata
+is invented. GPS is retained. `engineTemp - 100` is labelled synthetic cargo
+temperature and the configured temperature bounds are demo-only.
 
-**Classification rules (keep in sync with `processor/main.py`):**
+## Environment variables
 
-```
-deviation ≥ 2.0°C                       → active_breach
-rate ≥ 0.30°C/min AND door = closed     → predicted_breach
-rate ≥ 0.15°C/min                       → warning
-otherwise                               → normal
-```
+| Variable | Meaning |
+| --- | --- |
+| `KAFKA_BOOTSTRAP_SERVERS` | Assigned broker endpoint |
+| `KAFKA_USERNAME` | Assigned SCRAM username |
+| `KAFKA_PASSWORD` | Secret entered only in platform configuration |
+| `KAFKA_SECURITY_PROTOCOL` | Protocol from organisers; current project default `SASL_PLAINTEXT` |
+| `TEAM_PREFIX` | Assigned prefix, currently `git-configure_` |
+| `PROCESSOR_STATE_DB` | Absolute path on a persistent writable volume |
+| `API_STATE_DB` | Backend database path on a persistent writable volume |
 
-**Cause rules:**
-```
-door_state = open                       → door_open
-rate ≥ 0.15 AND door = closed           → refrigeration_failure
-otherwise                               → normal_operation
-```
+The Condense runner uses consumer group `git-configure_condense-processor`.
+The local runner uses `git-configure_processor`; do **not** run both together,
+as separate groups process the same input independently.
 
-### Stage 4 — Alert filter (`filter-alerts`)
-- **Input**: output of Stage 3
-- **Transform**: Filter — keep only records where `severity != 'normal'`
+## Rules and routing
 
-### Stage 5 — GPS enrichment (`enrich-gps`)
-- **Input**: output of Stage 3 + `git-configure_cold-chain.gps`
-- **Transform**: Stream-table join on `vehicle_id`
-- **Adds**: `latitude`, `longitude` (latest GPS fix)
+Both runners import the same engine. It validates timestamps and measurements,
+drops duplicate/late samples from live state, and computes a 60-second event-time
+linear trend only with sufficient coverage and no large gaps. Predicted upper
+excursions require an estimated crossing within 10 minutes. Stale data never
+supports projections. An actual excursion recovers only after 30 seconds of
+contiguous fresh measurements inside hysteresis margins. Original hot/cold/mixed
+type, extrema and suspected cause persist until resolution.
 
----
+SQLite commits processor state and an output outbox together. Outputs are sent
+before input offsets are committed. On restart pending outputs replay with
+stable IDs. The backend deduplicates and persists these IDs, temperature history
+and incident snapshots. No separate incident topic is necessary.
 
-## 3. Configure sinks
+## Upgrade and verify
 
-| Output topic | Input stage | Filter |
-|---|---|---|
-| `git-configure_cold-chain.telemetry` | enrich-gps | none |
-| `git-configure_cold-chain.alerts` | filter-alerts | none |
-| `git-configure_cold-chain.compliance` | classify | `severity = 'active_breach'` |
+1. Stop old/local processors before starting the updated Condense application.
+2. Deploy all three files above, not just `application_main.py`.
+3. Restart the API with its updated code and refresh the dashboard.
+4. Verify telemetry includes `rule_version: coldchain-v2`, a canonical event
+   `timestamp`, provenance fields, `trend_ready` and an `incident` when relevant.
+5. Check that an incident's ID survives updates, refresh and API restart.
+6. Exercise hot and cold excursion recovery; evidence should retain the correct
+   excursion type and actual minimum/maximum, not recovery temperature.
+7. Stop input for over 45 seconds: dashboard connection may stay open, but
+   telemetry becomes stale and vehicles become unknown.
 
----
-
-## 4. Verify the pipeline
-
-Run the simulator:
-```bash
-cd simulator && python main.py
-```
-
-Check that messages appear in all six topics via the Condense monitoring UI.
-
-At `t+120s`, V003 begins a refrigeration failure — you should see:
-1. `telemetry` messages with `severity: warning` then `predicted_breach`
-2. An `alerts` message with `predicted_breach_minutes` set
-3. After `t+600s` (repair), a `compliance` message when severity drops back to `normal`
-
----
-
-## Fallback: Python processor
-
-If Condense pipeline setup takes time, the Python processor runs the same logic locally:
-
-```bash
-cd processor && python main.py
-```
-
-This keeps the full end-to-end system working during development.
+Old Kafka outputs lack v2 incident snapshots. They do not reconstruct durable
+incidents automatically; historical causes/trends are treated as unverified.
+Keep persistent databases when restarting. Do not delete them to refresh the UI.

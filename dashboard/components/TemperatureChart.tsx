@@ -155,7 +155,7 @@ export default function TemperatureChart({ history, setpoint, minAllowed, maxAll
 
         {/* Actual temperature line */}
         <Line
-          type="monotone"
+           type="linear"
           dataKey="actual"
           stroke="#60a5fa"
           strokeWidth={2}
@@ -167,7 +167,7 @@ export default function TemperatureChart({ history, setpoint, minAllowed, maxAll
 
         {/* Trend projection */}
         <Line
-          type="monotone"
+           type="linear"
           dataKey="projected"
           stroke="#f97316"
           strokeWidth={1.5}
@@ -181,7 +181,7 @@ export default function TemperatureChart({ history, setpoint, minAllowed, maxAll
           contentStyle={{ background: "#111827", border: "1px solid #374151", fontSize: 12, borderRadius: 6 }}
           labelFormatter={fmtTime}
           formatter={(v: unknown, name: string) =>
-            [`${(v as number).toFixed(1)}°C`, name === "actual" ? "Temperature" : "Projected"]
+            [typeof v === "number" ? `${v.toFixed(1)}°C` : "—", name === "actual" ? "Temperature" : "Projected"]
           }
         />
       </ComposedChart>

@@ -11,6 +11,8 @@ const SEVERITY_COLOR: Record<string, string> = {
   predicted_breach: "#f97316",
   active_breach:    "#ef4444",
   cold_breach:      "#3b82f6",
+  recovering:      "#2dd4bf",
+  unknown:         "#9ca3af",
 };
 
 const SEVERITY_RADIUS: Record<string, number> = {
