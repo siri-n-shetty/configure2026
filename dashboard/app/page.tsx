@@ -1,19 +1,66 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import dynamic from "next/dynamic";
+import {
+  forwardRef,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
-import VehicleCard from "../components/VehicleCard";
+import type { GlobeMapHandle } from "../components/GlobeMap";
+import type { VehicleMapHandle } from "../components/VehicleMap";
+import type { MapView } from "../lib/mapView";
 
-const VehicleMap = dynamic(() => import("../components/VehicleMap"), {
-  ssr: false,
-});
-const GlobeMap = dynamic(() => import("../components/GlobeMap"), {
-  ssr: false,
+type MapProps = {
+  vehicles: Vehicle[];
+  depots?: Depot[];
+  stops?: ScheduledStop[];
+  selectedVehicleId?: string | null;
+  onSelect?: (vehicleId: string) => void;
+  focusNonce?: number;
+};
+
+// Client-only loaders that forward refs so the camera can be copied between
+// the two maps when the view changes.
+const VehicleMap = forwardRef<VehicleMapHandle, MapProps>(
+  function VehicleMap(props, ref) {
+    const [Component, setComponent] = useState<ComponentType<
+      MapProps & { ref?: Ref<VehicleMapHandle> }
+    > | null>(null);
+
+    useEffect(() => {
+      import("../components/VehicleMap").then((mod) =>
+        setComponent(() => mod.default as ComponentType<
+          MapProps & { ref?: Ref<VehicleMapHandle> }
+        >)
+      );
+    }, []);
+
+    return Component ? <Component {...props} ref={ref} /> : null;
+  }
+);
+
+const GlobeMap = forwardRef<GlobeMapHandle, MapProps>(function GlobeMap(
+  props,
+  ref
+) {
+  const [Component, setComponent] = useState<ComponentType<
+    MapProps & { ref?: Ref<GlobeMapHandle> }
+  > | null>(null);
+
+  useEffect(() => {
+    import("../components/GlobeMap").then((mod) =>
+      setComponent(() => mod.default as ComponentType<
+        MapProps & { ref?: Ref<GlobeMapHandle> }
+      >)
+    );
+  }, []);
+
+  return Component ? <Component {...props} ref={ref} /> : null;
 });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-const OPERATOR_KEY = "coldchain.operator";
 
 export type RoutePoint = [number, number, string?];
 export type TrailPoint = [number, number];
@@ -32,8 +79,31 @@ export interface Vehicle {
   rate_of_change_per_min: number;
   speed_kmh?: number | null;
   route?: RoutePoint[];
+  stops?: RoutePoint[];
   trail?: TrailPoint[];
   last_updated: string | null;
+}
+
+export interface Depot {
+  depot_id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  capacity_pallets?: number;
+}
+
+export interface ScheduledStop {
+  vehicle_id: string;
+  stop_name: string;
+  latitude: number;
+  longitude: number;
+  stop_order: number;
+}
+
+export interface NetworkData {
+  depots: Depot[];
+  stops: ScheduledStop[];
+  route_source: string;
 }
 
 export interface Alert {
@@ -64,24 +134,132 @@ export interface ComplianceDoc {
   regulatory_risk: "HIGH" | "MEDIUM" | "LOW";
 }
 
-function Badge({
-  children,
-  color,
-}: {
-  children: React.ReactNode;
-  color: "blue" | "green" | "red" | "yellow" | "orange";
-}) {
-  const cls = {
-    blue: "bg-blue-900/70 text-blue-300 ring-blue-700",
-    green: "bg-green-900/70 text-green-300 ring-green-700",
-    red: "bg-red-900/70 text-red-300 ring-red-700",
-    yellow: "bg-yellow-900/70 text-yellow-300 ring-yellow-700",
-    orange: "bg-orange-900/70 text-orange-300 ring-orange-700",
-  }[color];
+function MetricGuide() {
+  const [open, setOpen] = useState(false);
+
   return (
-    <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ring-1 ${cls}`}>
-      {children}
-    </span>
+    <div className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="h-6 w-6 rounded-full border border-gray-700 bg-gray-800 text-xs text-gray-300 hover:bg-gray-700"
+        aria-label="Metric definitions"
+      >
+        ?
+      </button>
+      {open && (
+        <div className="absolute right-0 top-8 z-50 w-[min(22rem,85vw)] rounded-xl border border-gray-700 bg-gray-900/95 p-4 text-xs leading-relaxed text-gray-300 shadow-2xl backdrop-blur">
+          <div className="mb-2 text-[10px] font-bold tracking-widest text-cyan-300">
+            HOW TO READ THIS
+          </div>
+          <dl className="space-y-2.5">
+            <div>
+              <dt className="font-semibold text-white">Setpoint</dt>
+              <dd>
+                The temperature the fridge is programmed to hold. Vaccines and
+                insulin need -20°C under EU GDP / FDA rules; above that, cargo
+                is at risk and must be reported.
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-white">Deviation</dt>
+              <dd>
+                How far the current temperature is above setpoint. +0°C is
+                perfect, +2°C is the breach threshold, +36°C means refrigeration
+                has completely failed.
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-white">Rate of change</dt>
+              <dd>
+                °C per minute. This is the predictive signal: estimated time to
+                breach is roughly (2 - deviation) / rate.
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-white">Compliance tab</dt>
+              <dd>
+                An audit document is generated when a breach resolves: who,
+                what, when, peak temperature and duration. HIGH RISK means
+                pharmaceutical cargo breached and may need destroying.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SelectedVehiclePanel({
+  vehicle,
+  onClose,
+}: {
+  vehicle: Vehicle;
+  onClose: () => void;
+}) {
+  const color =
+    vehicle.severity === "active_breach"
+      ? "#ef4444"
+      : vehicle.severity === "predicted_breach"
+        ? "#f97316"
+        : vehicle.severity === "warning"
+          ? "#eab308"
+          : "#22c55e";
+
+  return (
+    <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl backdrop-blur">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-white">{vehicle.vehicle_name}</span>
+        <button
+          onClick={onClose}
+          className="text-gray-500 hover:text-white"
+          aria-label="Close vehicle details"
+        >
+          ×
+        </button>
+      </div>
+      <div className="mt-1 text-[11px] capitalize text-gray-500">
+        {vehicle.cargo_type?.replace(/_/g, " ")}
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-y-2">
+        <span className="text-gray-500">Temperature</span>
+        <span className="text-right font-mono font-semibold" style={{ color }}>
+          {vehicle.temperature_celsius?.toFixed(1) ?? "—"}°C
+        </span>
+
+        <span className="text-gray-500">Setpoint</span>
+        <span className="text-right font-mono">{vehicle.setpoint_celsius}°C</span>
+
+        <span className="text-gray-500">Deviation</span>
+        <span className="text-right font-mono">
+          {vehicle.deviation != null
+            ? `${vehicle.deviation >= 0 ? "+" : ""}${vehicle.deviation.toFixed(1)}°C`
+            : "—"}
+        </span>
+
+        <span className="text-gray-500">Rate</span>
+        <span className="text-right font-mono">
+          {vehicle.rate_of_change_per_min?.toFixed(2) ?? "0.00"} °C/min
+        </span>
+
+        {vehicle.speed_kmh != null && (
+          <>
+            <span className="text-gray-500">Speed</span>
+            <span className="text-right font-mono">
+              {vehicle.speed_kmh.toFixed(0)} km/h
+            </span>
+          </>
+        )}
+      </div>
+
+      <div
+        className="mt-3 rounded-md px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wide"
+        style={{ background: `${color}22`, color }}
+      >
+        {vehicle.severity.replace(/_/g, " ")}
+      </div>
+    </div>
   );
 }
 
@@ -89,27 +267,55 @@ export default function Dashboard() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
+  const [network, setNetwork] = useState<NetworkData>({
+    depots: [],
+    stops: [],
+    route_source: "loading",
+  });
   const [connected, setConnected] = useState(false);
+  const [view, setView] = useState<"globe" | "map">("globe");
+  const globeMapRef = useRef<GlobeMapHandle>(null);
+  const flatMapRef = useRef<VehicleMapHandle>(null);
+  const [feedOpen, setFeedOpen] = useState(true);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(
+    null
+  );
+  const [focusNonce, setFocusNonce] = useState(0);
 
-  // UI-only access gate: 3D globe briefing first, 2D operations after entry.
-  const [entered, setEntered] = useState(false);
-  const [operator, setOperator] = useState("Control Room");
-  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
-  const [heatMode, setHeatMode] = useState(false);
-
-  const esRef = useRef<EventSource | null>(null);
-
+  // REST first load makes the demo render immediately; SSE then keeps it live.
   useEffect(() => {
-    const saved = localStorage.getItem(OPERATOR_KEY);
-    if (saved) {
-      setOperator(saved);
-      setEntered(true);
-    }
+    let active = true;
+
+    const fetchJson = async <T,>(path: string): Promise<T> => {
+      const response = await fetch(`${API_URL}${path}`);
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
+      return (await response.json()) as T;
+    };
+
+    Promise.all([
+      fetchJson<Vehicle[]>("/api/vehicles"),
+      fetchJson<Alert[]>("/api/alerts"),
+      fetchJson<ComplianceDoc[]>("/api/compliance"),
+      fetchJson<NetworkData>("/api/network"),
+    ])
+      .then(([vs, as, cs, net]) => {
+        if (!active) return;
+        setVehicles(vs);
+        setAlerts(as);
+        setCompliance(cs);
+        setNetwork(net);
+      })
+      .catch(() => {
+        // SSE snapshot is still available if REST is temporarily unavailable.
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
     const es = new EventSource(`${API_URL}/events`);
-    esRef.current = es;
 
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
@@ -122,16 +328,20 @@ export default function Dashboard() {
           vehicles: Vehicle[];
           alerts: Alert[];
           compliance: ComplianceDoc[];
+          network?: NetworkData;
         };
         setVehicles(snap.vehicles ?? []);
         setAlerts(snap.alerts ?? []);
         setCompliance(snap.compliance ?? []);
+        if (snap.network) setNetwork(snap.network);
         return;
       }
 
       if (event.type === "telemetry") {
         const v = event.data as Vehicle;
-        if (v.temperature_celsius == null) return;
+        if (!v.vehicle_id || v.temperature_celsius == null) {
+          return;
+        }
         setVehicles((prev) => {
           const idx = prev.findIndex((x) => x.vehicle_id === v.vehicle_id);
           if (idx >= 0) {
@@ -145,15 +355,14 @@ export default function Dashboard() {
       }
 
       if (event.type === "alerts") {
-        setAlerts((prev) => [event.data as Alert, ...prev.slice(0, 99)]);
+        const a = event.data as Alert;
+        setAlerts((prev) => [a, ...prev.slice(0, 99)]);
         return;
       }
 
       if (event.type === "compliance") {
-        setCompliance((prev) => [
-          event.data as ComplianceDoc,
-          ...prev.slice(0, 49),
-        ]);
+        const c = event.data as ComplianceDoc;
+        setCompliance((prev) => [c, ...prev.slice(0, 49)]);
       }
     };
 
@@ -166,189 +375,190 @@ export default function Dashboard() {
   const predictedBreaches = vehicles.filter(
     (v) => v.severity === "predicted_breach"
   ).length;
-  const warnings = vehicles.filter((v) => v.severity === "warning").length;
-  const breaches = activeBreaches + predictedBreaches;
+  const selectedVehicle = vehicles.find(
+    (v) => v.vehicle_id === selectedVehicleId
+  );
 
-  const enterOperations = () => {
-    const name = operator.trim() || "Control Room";
-    setOperator(name);
-    localStorage.setItem(OPERATOR_KEY, name);
-    setEntered(true);
+  const selectVehicle = (vehicleId: string) => {
+    setSelectedVehicleId(vehicleId);
+    // A fresh nonce re-centres the active map even if the same vehicle is
+    // selected again from an alert card.
+    setFocusNonce((n) => n + 1);
+  };
+
+  const switchView = (next: "globe" | "map") => {
+    if (next === view) return;
+
+    const source: MapView | null =
+      view === "globe"
+        ? globeMapRef.current?.getView() ?? null
+        : flatMapRef.current?.getView() ?? null;
+    const target =
+      next === "globe" ? globeMapRef.current : flatMapRef.current;
+
+    if (source && target) target.applyView(source);
+    setView(next);
   };
 
   return (
-    <div className="flex flex-col h-screen bg-gray-950 text-white overflow-hidden">
-      {/* ── Header ───────────────────────────────────────────────────────── */}
-      <header className="flex items-center gap-4 px-5 py-3 bg-gray-900 border-b border-gray-800 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <span className="text-2xl">🌡️</span>
-          <div>
-            <h1 className="text-base font-bold leading-tight">
-              ColdChain Intelligence
-            </h1>
-            <p className="text-xs text-gray-500">
-              Real-time cold-chain compliance · Powered by Condense
-            </p>
-          </div>
+    <div className="flex h-screen flex-col overflow-hidden bg-gray-950 text-white">
+      <header className="flex shrink-0 items-center gap-3 border-b border-gray-800 bg-gray-900/80 px-4 py-2">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <span className="h-2 w-2 rounded-full bg-cyan-400" />
+          ColdChain
+          <span className="hidden text-[10px] font-normal text-gray-500 sm:inline">
+            / Condense live
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 ml-6">
-          <Badge color="blue">{vehicles.length} vehicles</Badge>
+        <div className="flex items-center gap-2 text-[11px] text-gray-400">
+          <span>{vehicles.length} vehicles</span>
           {activeBreaches > 0 && (
-            <Badge color="red">🚨 {activeBreaches} active breach</Badge>
+            <span className="text-red-400">{activeBreaches} breach</span>
           )}
           {predictedBreaches > 0 && (
-            <Badge color="orange">⚠️ {predictedBreaches} predicted</Badge>
-          )}
-          {warnings > 0 && <Badge color="yellow">{warnings} warning</Badge>}
-          {breaches === 0 && warnings === 0 && vehicles.length > 0 && (
-            <Badge color="green">✓ All normal</Badge>
+            <span className="text-orange-400">
+              {predictedBreaches} predicted
+            </span>
           )}
         </div>
 
-        <div className="ml-auto flex items-center gap-3">
-          {entered && (
-            <span className="hidden sm:block text-xs text-gray-400">
-              {operator}
-            </span>
-          )}
-          {entered && (
+        <div className="ml-auto flex items-center gap-2">
+          <div className="flex rounded-md border border-gray-700 bg-gray-800 p-0.5">
             <button
-              onClick={() => setEntered(false)}
-              className="text-xs px-3 py-1.5 rounded-lg border border-gray-700 bg-gray-800 hover:bg-gray-700 transition-colors"
+              onClick={() => switchView("globe")}
+              className={`rounded px-2 py-1 text-[10px] sm:text-[11px] ${
+                view === "globe"
+                  ? "bg-cyan-600 text-white"
+                  : "text-gray-300 hover:bg-gray-700"
+              }`}
             >
-              🌐 Globe
+              3D Globe view
             </button>
-          )}
-          <div
-            className={`w-2 h-2 rounded-full transition-colors ${
-              connected ? "bg-green-400" : "bg-red-500 animate-pulse"
+            <button
+              onClick={() => switchView("map")}
+              className={`rounded px-2 py-1 text-[10px] sm:text-[11px] ${
+                view === "map"
+                  ? "bg-cyan-600 text-white"
+                  : "text-gray-300 hover:bg-gray-700"
+              }`}
+            >
+              2D view
+            </button>
+          </div>
+          <button
+            onClick={() => setFeedOpen((v) => !v)}
+            className="rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
+          >
+            {feedOpen ? "Hide feed" : "Feed"}
+          </button>
+          <span
+            className={`text-[10px] font-semibold ${
+              connected ? "text-green-400" : "text-red-400"
             }`}
-          />
-          <span className="text-xs text-gray-400">
-            {connected ? "Live" : "Reconnecting…"}
+          >
+            {connected ? "LIVE" : "..."}
           </span>
+          <MetricGuide />
         </div>
       </header>
 
-      {/* ── Main area ─────────────────────────────────────────────────────── */}
-      {entered ? (
-        <div className="flex flex-1 overflow-hidden">
-          <div className="flex-1 relative min-h-0">
-            <VehicleMap
+      <main className="flex min-h-0 flex-1">
+        <div className="relative min-w-0 flex-1">
+          {/* Keep both maps mounted so switching views preserves camera,
+              zoom, pan and selection instead of rebuilding them. */}
+          <div
+            aria-hidden={view !== "globe"}
+            className={`absolute inset-0 ${
+              view === "globe"
+                ? "z-10"
+                : "pointer-events-none z-0 opacity-0"
+            }`}
+          >
+            <GlobeMap
+              ref={globeMapRef}
               vehicles={vehicles}
+              depots={network.depots}
+              stops={network.stops}
               selectedVehicleId={selectedVehicleId}
-              onSelect={setSelectedVehicleId}
+              onSelect={selectVehicle}
+              focusNonce={focusNonce}
             />
-            <div className="absolute left-3 bottom-3 rounded-lg bg-gray-950/75 border border-gray-800 px-3 py-2 text-[10px] text-gray-400 backdrop-blur">
-              <span className="text-cyan-300">- - -</span> planned route&nbsp;&nbsp;
-              <span className="text-green-400">———</span> travelled trail
+          </div>
+          <div
+            aria-hidden={view !== "map"}
+            className={`absolute inset-0 ${
+              view === "map" ? "z-10" : "pointer-events-none z-0 opacity-0"
+            }`}
+          >
+            <VehicleMap
+              ref={flatMapRef}
+              vehicles={vehicles}
+              depots={network.depots}
+              stops={network.stops}
+              selectedVehicleId={selectedVehicleId}
+              onSelect={selectVehicle}
+              focusNonce={focusNonce}
+            />
+          </div>
+
+          <div className="pointer-events-none absolute left-3 top-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[11px] backdrop-blur">
+            <div className="font-semibold tracking-wide text-gray-200">
+              {view === "globe" ? "3D Globe view" : "2D view"}
+            </div>
+            <div className="mt-0.5 text-gray-500">
+              {view === "globe"
+                ? `${vehicles.length} vehicles · zoom in to reveal vehicles`
+                : `${vehicles.length} vehicles · select one for its route`}
             </div>
           </div>
 
-          <div className="w-80 flex flex-col bg-gray-900 border-l border-gray-800 min-h-0">
-            <AlertFeed alerts={alerts} compliance={compliance} />
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 relative min-h-0">
-          <GlobeMap
-            vehicles={vehicles}
-            selectedVehicleId={selectedVehicleId}
-            onSelect={setSelectedVehicleId}
-            heatMode={heatMode}
-          />
-
-          {/* Briefing / operator entry panel */}
-          <div className="absolute inset-0 flex items-center p-5 pointer-events-none">
-            <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-white/10 bg-gray-950/80 backdrop-blur-md p-5 shadow-2xl">
-              <div className="text-[10px] font-bold tracking-[0.25em] text-cyan-300">
-                COLDCHAIN · GLOBAL BRIEFING
-              </div>
-              <h2 className="mt-2 text-2xl font-bold leading-tight">
-                Every shipment, one globe.
-              </h2>
-              <p className="mt-2 text-sm text-gray-400 leading-relaxed">
-                Live Condense telemetry for the refrigerated fleet. Select a
-                vehicle to locate it, then enter the operations map for
-                route-level detail and compliance evidence.
-              </p>
-
-              <div className="mt-4 grid grid-cols-3 gap-2">
-                <div className="rounded-lg bg-gray-900/80 p-2.5 text-center">
-                  <div className="text-lg font-bold">{vehicles.length}</div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-500">
-                    Vehicles
-                  </div>
-                </div>
-                <div className="rounded-lg bg-gray-900/80 p-2.5 text-center">
-                  <div className="text-lg font-bold text-orange-400">
-                    {predictedBreaches}
-                  </div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-500">
-                    Predicted
-                  </div>
-                </div>
-                <div className="rounded-lg bg-gray-900/80 p-2.5 text-center">
-                  <div className="text-lg font-bold text-red-400">
-                    {activeBreaches}
-                  </div>
-                  <div className="text-[10px] uppercase tracking-wide text-gray-500">
-                    Breaches
-                  </div>
-                </div>
-              </div>
-
-              <label className="mt-4 block text-xs text-gray-400">
-                Operator name
-                <input
-                  value={operator}
-                  onChange={(e) => setOperator(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") enterOperations();
-                  }}
-                  className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-cyan-500"
-                  placeholder="Control Room"
-                />
-              </label>
-
-              <div className="mt-3 flex gap-2">
-                <button
-                  onClick={enterOperations}
-                  className="flex-1 rounded-lg bg-cyan-500 px-3 py-2 text-sm font-bold text-gray-950 hover:bg-cyan-400 transition-colors"
-                >
-                  Enter Operations →
-                </button>
-                <button
-                  onClick={() => setHeatMode((h) => !h)}
-                  className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-gray-700 transition-colors"
-                >
-                  {heatMode ? "Markers" : "Heat view"}
-                </button>
-              </div>
-
-              <div className="mt-3 text-[10px] leading-relaxed text-gray-500">
-                Demo access — no password required. Imagery © OpenStreetMap.
-              </div>
+          <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[10px] text-gray-400 backdrop-blur">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="flex items-center gap-1.5">
+                <span className="w-4 border-t-2 border-dashed border-sky-400" />
+                planned route
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-4 border-t-2 border-green-400" />
+                GPS trail
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-sky-400" />
+                stop
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-purple-400" />
+                depot
+              </span>
+            </div>
+            <div className="mt-1 text-gray-500">
+              {view === "globe"
+                ? `Cluster labels show vehicle count · affected count when non-zero · routes: ${network.route_source}`
+                : `Clusters when zoomed out · routes: ${network.route_source}`}
             </div>
           </div>
-        </div>
-      )}
 
-      {/* ── Vehicle cards strip ───────────────────────────────────────────── */}
-      <div className="flex gap-3 px-4 py-3 bg-gray-900 border-t border-gray-800 overflow-x-auto shrink-0">
-        {vehicles.length === 0 && (
-          <p className="text-gray-500 text-sm py-1">Waiting for vehicles…</p>
+          {selectedVehicle && (
+            <SelectedVehiclePanel
+              vehicle={selectedVehicle}
+              onClose={() => setSelectedVehicleId(null)}
+            />
+          )}
+        </div>
+
+        {feedOpen && (
+          <aside className="w-72 shrink-0 border-l border-gray-800 bg-gray-900">
+            <AlertFeed
+              vehicles={vehicles}
+              alerts={alerts}
+              compliance={compliance}
+              selectedVehicleId={selectedVehicleId}
+              onSelect={selectVehicle}
+            />
+          </aside>
         )}
-        {vehicles.map((v) => (
-          <VehicleCard
-            key={v.vehicle_id}
-            vehicle={v}
-            selected={selectedVehicleId === v.vehicle_id}
-            onClick={() => setSelectedVehicleId(v.vehicle_id)}
-          />
-        ))}
-      </div>
+      </main>
     </div>
   );
 }

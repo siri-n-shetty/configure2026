@@ -86,7 +86,7 @@ cd simulator && python main.py
 
 Check that messages appear in all six topics via the Condense monitoring UI.
 
-At `t+120s`, V003 begins a refrigeration failure — you should see:
+At `t+120s`, the third generated vehicle begins a refrigeration failure — you should see:
 1. `telemetry` messages with `severity: warning` then `predicted_breach`
 2. An `alerts` message with `predicted_breach_minutes` set
 3. After `t+600s` (repair), a `compliance` message when severity drops back to `normal`

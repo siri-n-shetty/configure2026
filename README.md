@@ -45,20 +45,33 @@ FastAPI (SSE)  →  Next.js dashboard
 
 The simulator auto-injects these events (time from start):
 
+Vehicle identities and stop coordinates are generated at startup — nothing is baked into the source. The simulator injects these events against the generated fleet (IDs shown are the default 5-vehicle run):
+
 | Time | Vehicle | Event |
 |---|---|---|
-| t+120s | V003 PharmaExpress-01 (vaccines) | Refrigeration unit failure — temperature rises 0.4°C/min |
-| t+300s | V005 BioCourier-01 (blood samples) | Door left open at unscheduled stop |
-| t+360s | V005 | Door closes — temperature starts recovering |
-| t+600s | V003 | Unit repaired — recovering to setpoint |
+| t+120s | 3rd generated vehicle | Refrigeration unit failure — temperature rises 0.4°C/min |
+| t+300s | 5th generated vehicle | Door left open at unscheduled stop |
+| t+360s | 5th generated vehicle | Door closes — temperature starts recovering |
+| t+600s | 3rd generated vehicle | Unit repaired — recovering to setpoint |
 
-At t+120s you should see the pipeline classify V003 as `warning`, then `predicted_breach` within ~90s (breach predicted 6 minutes out), and finally `active_breach` once temperature deviation ≥ 2°C. A compliance document is auto-generated when severity returns to `normal`.
+At t+120s you should see the pipeline classify that vehicle as `warning`, then `predicted_breach` within ~90s (breach predicted 6 minutes out), and finally `active_breach` once temperature deviation ≥ 2°C. A compliance document is auto-generated when severity returns to `normal`.
+
+Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.env` to change the generated network; the dashboard follows whatever the API publishes.
 
 ### Dashboard views
 
-- **3D briefing globe** — first load shows all vehicles on a CesiumJS globe with severity markers; switch between **Markers** and **Heat view**. Imagery is OpenStreetMap, so no Cesium ion token is required.
-- **Operations map** — “Enter Operations” switches to the 2D Leaflet map with live alerts and compliance panels. The operator name is stored in `localStorage`; this is a demo UI gate, not authentication.
-- **Routes** — dashed blue lines are planned waypoints; solid severity-coloured lines are the travelled trail assembled by the API from telemetry. Click any vehicle card or marker to focus the camera.
+- **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers, scheduled stops and simulated cold-storage depots (bounded to 200 markers). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
+- **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle detail card. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
+- **Routes** — every vehicle gets a fresh, randomly generated stop sequence at simulator startup; OSRM turns each sequence into road geometry, with a straight fallback if the service is offline. The vehicles, stops, depots and route source are published in telemetry and read by the API — the dashboard has no hardcoded fleet. On the globe, paths are drawn at ellipsoid height so they hug the surface. To keep the map readable at fleet scale, only the selected vehicle draws paths: dashed cyan = planned road route, solid severity colour = recent GPS trail. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Stale IDs and implausible GPS points are filtered by the API.
+
+### Reading the metrics
+
+| Metric | Meaning |
+|---|---|
+| Setpoint | Temperature the fridge unit is programmed to hold. Vaccines/insulin require -20°C under EU GDP / FDA guidance; above that, cargo is potentially destroyed and must be reported. |
+| Deviation | Current temperature above setpoint. +0°C is perfect, +2°C is the breach threshold, +36°C means total refrigeration failure. |
+| Rate of change | How fast temperature is rising, in °C/min. Estimated time to breach is roughly `(2 - deviation) / rate`; this is the predictive metric. |
+| Compliance tab | An audit document is generated when a breach resolves, recording who/what/when, peak temperature and duration. HIGH RISK means pharmaceutical cargo breached and may need destruction. |
 
 ---
 
@@ -173,7 +186,7 @@ API health: http://localhost:8000/health
 | Stream processing | Condense (+ Python fallback) |
 | API | FastAPI + Server-Sent Events |
 | Dashboard | Next.js 14 + TypeScript + Tailwind |
-| Map | CesiumJS (3D briefing globe) + Leaflet (2D operations map) |
+| Map | CesiumJS (3D Globe view) + Leaflet (2D view) |
 | Charts | Recharts |
 | Auth | SASL/SCRAM-SHA-512 |
 
@@ -181,7 +194,7 @@ API health: http://localhost:8000/health
 
 ## Limitations and next steps
 
-- Vehicle routes are simulated (London waypoints) — a production version would ingest real GPS via MQTT or HTTP
+- Vehicle movements are simulated along London road geometry — a production version would ingest real GPS via MQTT or HTTP; stops and depots are synthetic demo locations
 - Compliance documents are written to Kafka; a production system would archive them to object storage and generate signed PDFs
 - The Condense pipeline uses generic YAML notation — adapt field names to Condense's exact DSL if it differs
 - Weather API enrichment (ambient temperature) is not yet wired — would improve root-cause accuracy for summer/winter scenarios

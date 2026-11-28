@@ -6,7 +6,9 @@ via Server-Sent Events (SSE) and REST endpoints.
 
 import asyncio
 import json
+import math
 import os
+import re
 from collections import defaultdict, deque
 from threading import Thread
 
@@ -27,17 +29,66 @@ OUT_ALERTS     = f"{PREFIX}cold-chain.alerts"
 OUT_COMPLIANCE = f"{PREFIX}cold-chain.compliance"
 OUT_TELEMETRY  = f"{PREFIX}cold-chain.telemetry"
 
-# Demo routes mirror simulator/main.py. Used when a telemetry event does not
-# carry a route so the UI can still draw planned paths on first load.
-FALLBACK_ROUTES: dict[str, list] = {
-    "V001": [[51.5074, -0.1278, "London Bridge"], [51.5155, -0.0922, "Canary Wharf"], [51.5033, -0.1195, "Waterloo"], [51.4983, -0.1757, "Chelsea"]],
-    "V002": [[51.5141, -0.1926, "Paddington"], [51.5085, -0.1234, "Southwark"], [51.5222, -0.1414, "Kings Cross"]],
-    "V003": [[51.4875, -0.1211, "Brixton"], [51.5131, -0.0981, "Bermondsey"], [51.5300, -0.1245, "Islington"], [51.5021, -0.2186, "Hammersmith"]],
-    "V004": [[51.5225, -0.0864, "Stratford"], [51.5445, -0.0553, "Ilford"], [51.5375, -0.0073, "Barking"]],
-    "V005": [[51.4761, -0.0001, "Greenwich"], [51.4987, -0.1773, "Westminster"], [51.5222, -0.0773, "Hackney"]],
-}
-
 TRAIL_LIMIT = 64
+ROUTE_LIMIT = 400
+
+# Generic pattern: the API accepts whatever fleet the simulator generates and
+# ignores old/stale IDs from earlier test runs.
+VALID_VEHICLE_ID = re.compile(r"^V\d{3,}$")
+
+# The simulator drives inside London. Reject anything outside this corridor
+# so a bad GPS value cannot draw a trail across the globe.
+SERVICE_BBOX = {"min_lat": 51.3, "max_lat": 51.7, "min_lon": -0.5, "max_lon": 0.2}
+
+
+def valid_position(lat, lon) -> bool:
+    try:
+        lat = float(lat)
+        lon = float(lon)
+    except (TypeError, ValueError):
+        return False
+    return (
+        math.isfinite(lat)
+        and math.isfinite(lon)
+        and SERVICE_BBOX["min_lat"] <= lat <= SERVICE_BBOX["max_lat"]
+        and SERVICE_BBOX["min_lon"] <= lon <= SERVICE_BBOX["max_lon"]
+    )
+
+
+def clean_points(points, limit: int) -> list:
+    cleaned = []
+    for point in points or []:
+        if not isinstance(point, (list, tuple)) or len(point) < 2:
+            continue
+        if not valid_position(point[0], point[1]):
+            continue
+        item = [round(float(point[0]), 6), round(float(point[1]), 6)]
+        if len(point) > 2:
+            item.append(point[2])
+        cleaned.append(item)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def clean_depots(depots) -> list:
+    cleaned = []
+    for depot in depots or []:
+        if not isinstance(depot, dict):
+            continue
+        if not valid_position(depot.get("latitude"), depot.get("longitude")):
+            continue
+        cleaned.append(
+            {
+                "depot_id": depot.get("depot_id"),
+                "name": depot.get("name"),
+                "latitude": round(float(depot["latitude"]), 6),
+                "longitude": round(float(depot["longitude"]), 6),
+                "capacity_pallets": depot.get("capacity_pallets"),
+            }
+        )
+    return cleaned
+
 
 KAFKA_CFG = {
     "bootstrap.servers": BOOTSTRAP,
@@ -45,7 +96,8 @@ KAFKA_CFG = {
     "sasl.mechanism": "SCRAM-SHA-512",
     "sasl.username": USERNAME,
     "sasl.password": PASSWORD,
-    "group.id": f"{PREFIX}api-server",
+    # Fresh group per process avoids stale partition offsets between demo runs.
+    "group.id": f"{PREFIX}api-server-{os.getpid()}",
     "auto.offset.reset": "latest",
     "enable.auto.commit": True,
 }
@@ -56,6 +108,28 @@ vehicles: dict[str, dict] = {}
 alerts: deque = deque(maxlen=100)
 compliance_docs: deque = deque(maxlen=50)
 trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
+stops_by_vehicle: dict[str, list] = {}
+network_state = {"depots": [], "route_source": "dynamic"}
+
+
+def current_network() -> dict:
+    stops = []
+    for vid, vehicle_stops in stops_by_vehicle.items():
+        for index, point in enumerate(vehicle_stops):
+            stops.append(
+                {
+                    "vehicle_id": vid,
+                    "stop_name": point[2] if len(point) > 2 else f"Stop {index + 1}",
+                    "latitude": point[0],
+                    "longitude": point[1],
+                    "stop_order": index + 1,
+                }
+            )
+    return {
+        "depots": network_state["depots"],
+        "stops": stops,
+        "route_source": network_state["route_source"],
+    }
 
 # SSE broadcast — each connected client gets its own queue
 subscribers: set[asyncio.Queue] = set()
@@ -87,24 +161,46 @@ def kafka_thread():
             data  = json.loads(msg.value().decode())
             tag   = msg.topic().rsplit(".", 1)[-1]   # "alerts" | "compliance" | "telemetry"
 
+            vid = data.get("vehicle_id")
+            if not isinstance(vid, str) or not VALID_VEHICLE_ID.match(vid):
+                continue
+
             if tag == "telemetry":
-                vid = data.get("vehicle_id")
-                if vid and data.get("temperature_celsius") is not None:
+                if data.get("temperature_celsius") is not None:
                     trail = trails[vid]
                     lat = data.get("latitude")
                     lon = data.get("longitude")
-                    if lat is not None and lon is not None:
+                    if valid_position(lat, lon):
                         point = [round(float(lat), 6), round(float(lon), 6)]
                         if not trail or list(trail[-1]) != point:
                             trail.append(point)
 
-                    route = data.get("route") or FALLBACK_ROUTES.get(vid, [])
+                    # All routing data arrives with the telemetry from the
+                    # simulator via Condense — no local route table is needed.
+                    route = clean_points(data.get("route"), ROUTE_LIMIT)
+                    stops = clean_points(data.get("stops"), 32)
+                    if stops:
+                        stops_by_vehicle[vid] = stops
+                    if data.get("depots") is not None:
+                        network_state["depots"] = clean_depots(data.get("depots"))
+                    if data.get("route_source"):
+                        network_state["route_source"] = data["route_source"]
+
+                    # If the simulator restarts with a different generated
+                    # fleet, drop vehicles/stops that are no longer active.
+                    if data.get("fleet_ids"):
+                        active_ids = set(data["fleet_ids"])
+                        for stale in set(vehicles) - active_ids:
+                            vehicles.pop(stale, None)
+                            trails.pop(stale, None)
+                            stops_by_vehicle.pop(stale, None)
+
                     vehicles[vid] = {
                         "vehicle_id":            vid,
                         "vehicle_name":          data.get("vehicle_name"),
                         "cargo_type":            data.get("cargo_type"),
-                        "latitude":              data.get("latitude"),
-                        "longitude":             data.get("longitude"),
+                        "latitude":              float(lat) if valid_position(lat, lon) else None,
+                        "longitude":             float(lon) if valid_position(lat, lon) else None,
                         "temperature_celsius":   data.get("temperature_celsius"),
                         "setpoint_celsius":      data.get("setpoint_celsius"),
                         "deviation":             data.get("deviation"),
@@ -113,6 +209,7 @@ def kafka_thread():
                         "rate_of_change_per_min": data.get("rate_of_change_per_min", 0),
                         "speed_kmh":             data.get("speed_kmh"),
                         "route":                 route,
+                        "stops":                 stops,
                         "trail":                 list(trail),
                         "last_updated":          data.get("timestamp"),
                     }
@@ -160,6 +257,11 @@ def get_vehicles():
     return list(vehicles.values())
 
 
+@app.get("/api/network")
+def get_network():
+    return current_network()
+
+
 @app.get("/api/alerts")
 def get_alerts(limit: int = 20):
     return list(alerts)[:limit]
@@ -184,6 +286,7 @@ async def sse():
                 "vehicles":   list(vehicles.values()),
                 "alerts":     list(alerts)[:20],
                 "compliance": list(compliance_docs)[:10],
+                "network": current_network(),
             },
         }
         yield f"data: {json.dumps(snapshot)}\n\n"

@@ -44,6 +44,21 @@ body {
   color: #94a3b8;
 }
 
+/* Fleet cluster count shown inside Leaflet markers */
+.fleet-cluster-tooltip {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #f8fafc !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  text-shadow: 0 1px 2px #000;
+}
+
+.fleet-cluster-tooltip::before {
+  display: none !important;
+}
+
 /* Pulsing animation for active breach markers */
 @keyframes breach-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }

@@ -2,25 +2,31 @@
 Cold-Chain Vehicle Simulator
 Publishes temperature, door, and GPS events to Kafka for Condense to process.
 
-Demo scenarios (auto-trigger):
-  t+120s  V003 PharmaExpress-01 — refrigeration unit failure (vaccines, -20°C)
-  t+300s  V005 BioCourier-01    — door left open at unscheduled stop
-  t+360s  V005 door closes
-  t+600s  V003 repaired, recovering
+The fleet size, vehicle identities and stop coordinates are generated at
+startup from environment variables. Road geometry is requested from OSRM for
+every vehicle, so nothing is hardcoded in this file.
 """
 
 import json
-import math
 import os
 import random
 import signal
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List, Tuple
 
 from confluent_kafka import Producer
 from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.routing import (  # noqa: E402
+    RoadPath,
+    generate_fleet,
+    interpolate_point,
+)
 
 load_dotenv()
 
@@ -31,6 +37,9 @@ PREFIX      = os.getenv("TEAM_PREFIX", "git-configure_")
 AMBIENT_C   = float(os.getenv("AMBIENT_TEMP_C", "22"))
 TEMP_EVERY  = float(os.getenv("TEMP_INTERVAL_S", "5"))
 GPS_EVERY   = float(os.getenv("GPS_INTERVAL_S", "10"))
+FLEET_SIZE  = max(1, int(os.getenv("FLEET_SIZE", "5")))
+STOPS_EACH  = max(2, int(os.getenv("STOPS_PER_VEHICLE", "4")))
+SEED        = os.getenv("SIM_SEED")
 
 T_TOPIC = f"{PREFIX}cold-chain.temperature"
 D_TOPIC = f"{PREFIX}cold-chain.doors"
@@ -55,45 +64,14 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-# ── Routes: (lat, lon, stop_name) ─────────────────────────────────────────────
+# ── Dynamic fleet and routes ─────────────────────────────────────────────────
 
-ROUTES: dict[str, List[Tuple]] = {
-    "V001": [
-        (51.5074, -0.1278, "London Bridge"),
-        (51.5155, -0.0922, "Canary Wharf"),
-        (51.5033, -0.1195, "Waterloo"),
-        (51.4983, -0.1757, "Chelsea"),
-    ],
-    "V002": [
-        (51.5141, -0.1926, "Paddington"),
-        (51.5085, -0.1234, "Southwark"),
-        (51.5222, -0.1414, "Kings Cross"),
-    ],
-    "V003": [
-        (51.4875, -0.1211, "Brixton"),
-        (51.5131, -0.0981, "Bermondsey"),
-        (51.5300, -0.1245, "Islington"),
-        (51.5021, -0.2186, "Hammersmith"),
-    ],
-    "V004": [
-        (51.5225, -0.0864, "Stratford"),
-        (51.5445, -0.0553, "Ilford"),
-        (51.5375, -0.0073, "Barking"),
-    ],
-    "V005": [
-        (51.4761, -0.0001, "Greenwich"),
-        (51.4987, -0.1773, "Westminster"),
-        (51.5222, -0.0773, "Hackney"),
-    ],
-}
-
-FLEET = [
-    dict(vid="V001", name="MedSupply-01",     cargo="insulin",        setpoint=-20.0),
-    dict(vid="V002", name="FreshFood-01",     cargo="fresh_produce",  setpoint=4.0),
-    dict(vid="V003", name="PharmaExpress-01", cargo="vaccines",       setpoint=-20.0),
-    dict(vid="V004", name="FoodChain-01",     cargo="frozen_goods",   setpoint=-18.0),
-    dict(vid="V005", name="BioCourier-01",    cargo="blood_samples",  setpoint=4.0),
-]
+seed_value = int(SEED) if SEED and SEED.isdigit() else None
+FLEET, DEPOTS, ROUTE_SOURCE = generate_fleet(
+    fleet_size=FLEET_SIZE,
+    stops_per_vehicle=STOPS_EACH,
+    seed=seed_value,
+)
 
 
 # ── Vehicle state machine ──────────────────────────────────────────────────────
@@ -104,47 +82,52 @@ class Vehicle:
     name: str
     cargo: str
     setpoint: float
+    road_path: RoadPath
+    stops: List[Tuple]
 
     temp: float = field(init=False)
     # normal | door_open | failing | recovering
     state: str = "normal"
     door_open: bool = False
-    wp_idx: int = 0
-    wp_progress: float = 0.0
+    distance_along: float = 0.0
+    direction: int = 1
     speed_kmh: float = field(init=False)
 
     def __post_init__(self):
         self.temp = self.setpoint + random.uniform(-0.3, 0.3)
         self.speed_kmh = random.uniform(45, 65)
-        self.wp_progress = random.uniform(0, 0.5)
-
-    @property
-    def route(self) -> List[Tuple]:
-        return ROUTES[self.vid]
+        # Start somewhere along the route so all trucks are visible immediately.
+        self.distance_along = self.road_path.distances[-1] * random.uniform(0.15, 0.75)
 
     @property
     def location(self) -> Tuple[float, float]:
-        r = self.route
-        a = r[self.wp_idx % len(r)]
-        b = r[(self.wp_idx + 1) % len(r)]
-        lat = a[0] + (b[0] - a[0]) * self.wp_progress
-        lon = a[1] + (b[1] - a[1]) * self.wp_progress
+        lat, lon = interpolate_point(
+            self.road_path.points,
+            self.road_path.distances,
+            self.distance_along,
+        )
         return round(lat, 6), round(lon, 6)
 
     @property
     def stop_name(self) -> str:
-        return self.route[self.wp_idx % len(self.route)][2]
+        nearest = min(
+            range(len(self.stops)),
+            key=lambda i: abs(self.road_path.stop_distances[i] - self.distance_along),
+        )
+        return self.stops[nearest][2]
 
     def advance(self, dt: float):
-        r = self.route
-        a = r[self.wp_idx % len(r)]
-        b = r[(self.wp_idx + 1) % len(r)]
-        segment_m = math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) * 111320
-        if segment_m > 10:
-            self.wp_progress += (self.speed_kmh / 3.6) * dt / segment_m
-        if self.wp_progress >= 1.0:
-            self.wp_progress = 0.0
-            self.wp_idx = (self.wp_idx + 1) % len(r)
+        total = self.road_path.distances[-1]
+        if total <= 0:
+            return
+
+        self.distance_along += self.direction * (self.speed_kmh / 3.6) * dt
+        if self.distance_along > total:
+            self.distance_along = total - (self.distance_along - total)
+            self.direction = -1
+        elif self.distance_along < 0:
+            self.distance_along = -self.distance_along
+            self.direction = 1
 
     def update_temp(self, dt: float):
         if self.state == "normal":
@@ -179,7 +162,11 @@ def temp_event(v: Vehicle) -> dict:
         "latitude": lat,
         "longitude": lon,
         "speed_kmh": round(v.speed_kmh, 1),
-        "route": [[round(a, 6), round(b, 6), stop] for a, b, stop in v.route],
+        "route": [[lat, lon] for lat, lon in v.road_path.points[:400]],
+        "stops": [[lat, lon, stop] for lat, lon, stop in v.stops],
+        "depots": DEPOTS,
+        "route_source": ROUTE_SOURCE,
+        "fleet_ids": list(FLEET.keys()),
     }
 
 
@@ -218,14 +205,22 @@ def gps_event(v: Vehicle) -> dict:
 # ── Main loop ──────────────────────────────────────────────────────────────────
 
 def main():
-    vehicles = {cfg["vid"]: Vehicle(**cfg) for cfg in FLEET}
+    vehicles = {
+        cfg["vid"]: Vehicle(**cfg) for cfg in FLEET.values()
+    }
+    fleet_ids = list(vehicles.keys())
 
-    # Scheduled demo events: (elapsed_seconds, vehicle_id, action)
+    # Scheduled demo scenarios target generated vehicle IDs, not fixed ones.
+    failure_vid = fleet_ids[min(2, len(fleet_ids) - 1)]
+    door_vid = fleet_ids[min(4, len(fleet_ids) - 1)]
+    if door_vid == failure_vid and len(fleet_ids) > 1:
+        door_vid = fleet_ids[0] if fleet_ids[0] != failure_vid else fleet_ids[-1]
+
     demo_events = [
-        (120,  "V003", "start_failure"),
-        (300,  "V005", "door_open"),
-        (360,  "V005", "door_close"),
-        (600,  "V003", "repair"),
+        (120, failure_vid, "start_failure"),
+        (300, door_vid, "door_open"),
+        (360, door_vid, "door_close"),
+        (600, failure_vid, "repair"),
     ]
     door_opened_at: dict[str, float] = {}
 
@@ -237,7 +232,14 @@ def main():
     print(f"[simulator] Started - prefix: {PREFIX}")
     print(f"[simulator] Kafka:   {BOOTSTRAP} as {USERNAME}")
     print(f"[simulator] Topics:  {T_TOPIC}, {D_TOPIC}, {G_TOPIC}")
-    print(f"[simulator] Demo:    V003 failure at t+120s | V005 door-open at t+300s")
+    print(
+        f"[simulator] Fleet:   {len(vehicles)} vehicles, "
+        f"{STOPS_EACH} generated stops each, routes: {ROUTE_SOURCE}"
+    )
+    print(
+        f"[simulator] Demo:    {failure_vid} failure at t+120s | "
+        f"{door_vid} door-open at t+300s"
+    )
     print("-" * 60)
 
     running = True
@@ -262,22 +264,22 @@ def main():
             v = vehicles[vid]
             if action == "start_failure":
                 v.state = "failing"
-                print(f"[simulator] t={elapsed:.0f}s !! V003 refrigeration FAILURE injected")
+                print(f"[simulator] t={elapsed:.0f}s !! {v.vid} refrigeration FAILURE injected")
             elif action == "door_open":
                 v.state = "door_open"
                 v.door_open = True
                 door_opened_at[vid] = now
                 publish(D_TOPIC, vid, door_event(v, "open"))
-                print(f"[simulator] t={elapsed:.0f}s >> V005 DOOR OPENED at {v.stop_name}")
+                print(f"[simulator] t={elapsed:.0f}s >> {v.vid} DOOR OPENED at {v.stop_name}")
             elif action == "door_close":
                 dur = int(now - door_opened_at.get(vid, now))
                 v.door_open = False
                 v.state = "recovering"
                 publish(D_TOPIC, vid, door_event(v, "close", duration_s=dur))
-                print(f"[simulator] t={elapsed:.0f}s >> V005 DOOR CLOSED (open {dur}s)")
+                print(f"[simulator] t={elapsed:.0f}s >> {v.vid} DOOR CLOSED (open {dur}s)")
             elif action == "repair":
                 v.state = "recovering"
-                print(f"[simulator] t={elapsed:.0f}s ++ V003 repaired - recovering")
+                print(f"[simulator] t={elapsed:.0f}s ++ {v.vid} repaired - recovering")
             demo_events.remove(entry)
 
         # Update all vehicles
