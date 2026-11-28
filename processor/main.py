@@ -42,6 +42,50 @@ RATE_WARN        = 0.15     # °C/min  → warning
 RATE_CRIT        = 0.30     # °C/min  → predicted breach (door must be closed)
 BREACH_DEVIATION = 2.0      # °C above setpoint → active breach
 
+# Telematics schema normalisation
+# Condense's Telematics Data Simulator produces engineTemp in °C (normal range ~70-90°C).
+# We map it to a cold-chain temperature via:  refrig_temp = engineTemp - 100
+#   engineTemp  79°C  →  -21°C  (normal, setpoint -20°C)
+#   engineTemp  82°C  →  -18°C  (deviation +2°C = breach threshold)
+#   engineTemp  99°C  →   -1°C  (deviation +19°C = active breach)
+TELEMATICS_OFFSET   = 100.0   # subtract from engineTemp to get cold-chain temp
+TELEMATICS_SETPOINT = -20.0   # frozen pharmaceuticals setpoint
+
+def normalize_to_coldchain(raw: dict) -> dict:
+    """Accept both our custom cold-chain schema and Condense Telematics schema."""
+    # Already our schema — pass through unchanged
+    if "vehicle_id" in raw and "temperature_celsius" in raw:
+        return raw
+
+    # ── Condense Telematics Data Simulator schema ──────────────────────────
+    vid        = str(raw.get("vehicleId", ""))
+    loc        = raw.get("location", {})
+    engine_t   = float(raw.get("engineTemp", TELEMATICS_SETPOINT + TELEMATICS_OFFSET))
+    refrig_t   = round(engine_t - TELEMATICS_OFFSET, 2)
+    ts_unix    = raw.get("timestamp", 0)
+
+    # Telematics timestamp is unix seconds; convert to ISO-8601
+    try:
+        ts = datetime.fromtimestamp(ts_unix, tz=timezone.utc).isoformat()
+    except (OSError, ValueError):
+        ts = now_iso()
+
+    return {
+        "event_type":          "temperature",
+        "vehicle_id":          vid,
+        "vehicle_name":        f"Truck-{vid[-4:]}",
+        "cargo_type":          "pharmaceuticals",
+        "timestamp":           ts,
+        "temperature_celsius": refrig_t,
+        "setpoint_celsius":    TELEMATICS_SETPOINT,
+        "deviation":           round(refrig_t - TELEMATICS_SETPOINT, 2),
+        "refrigeration_state": "normal",
+        "door_open":           False,
+        "latitude":            loc.get("lat"),
+        "longitude":           loc.get("lon"),
+        "speed_kmh":           raw.get("speed"),
+    }
+
 KAFKA_CFG = {
     "bootstrap.servers": BOOTSTRAP,
     "security.protocol": "SASL_PLAINTEXT",
@@ -81,7 +125,8 @@ breach_start    = defaultdict(lambda: None)
 
 # ── Processing functions ───────────────────────────────────────────────────────
 
-def process_temperature(msg: dict):
+def process_temperature(raw: dict):
+    msg = normalize_to_coldchain(raw)
     vid      = msg["vehicle_id"]
     temp     = msg["temperature_celsius"]
     setpoint = msg["setpoint_celsius"]
@@ -196,7 +241,13 @@ def process_door(msg: dict):
 
 
 def process_gps(msg: dict):
-    vid = msg["vehicle_id"]
+    # Handle both schemas: our flat schema and Telematics nested location
+    if "vehicleId" in msg:
+        vid = str(msg["vehicleId"])
+        loc = msg.get("location", {})
+        msg = {**msg, "vehicle_id": vid, "latitude": loc.get("lat"), "longitude": loc.get("lon")}
+    else:
+        vid = msg.get("vehicle_id", "")
     last_gps[vid] = msg
     pub(OUT_TELEMETRY, vid, {**msg, "event_type": "gps_telemetry"})
 
