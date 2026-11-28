@@ -60,6 +60,7 @@ Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.e
 
 - **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers (bounded to 200). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
 - **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle detail card. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
+- **Sidebar** — Fleet, Alerts, History and Docs are fixed-width tabs with a shared scroll area, so new alerts cannot resize the page. Every fleet row has a **History →** shortcut. The History tab lets you pick any vehicle and shows its API telemetry samples, alerts and compliance records in one timeline; the picker itself does not move the map.
 - **Routes** — every vehicle gets a fresh, randomly generated sequence of internal waypoints at simulator startup; OSRM turns each sequence into a closed road loop, with a straight fallback if the service is offline. Only vehicles, route geometry and route source are published to the API. No stops or depots are invented: the map renders stop/depot markers only if the API explicitly supplies them. The dashboard has no hardcoded fleet. On the globe, paths are drawn at ellipsoid height so they hug the surface. To keep the map readable at fleet scale, only the selected vehicle draws paths: dashed cyan = planned road route, solid severity colour = recent GPS trail. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Stale IDs and implausible GPS points are filtered by the API.
 
 ### Reading the metrics
@@ -80,7 +81,7 @@ configure-2026/
 ├── simulator/      Python — publishes vehicle telemetry to Kafka
 ├── processor/      Python — dev fallback that mirrors the Condense pipeline
 ├── api/            FastAPI — consumes Condense output, serves SSE + REST
-├── dashboard/      Next.js — live vehicle map, alert feed, compliance viewer
+├── dashboard/      Next.js — live vehicle map, alert feed, per-vehicle history, compliance viewer
 ├── condense/       Pipeline YAML + step-by-step setup guide
 └── README.md
 ```

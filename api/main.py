@@ -31,6 +31,7 @@ OUT_TELEMETRY  = f"{PREFIX}cold-chain.telemetry"
 
 TRAIL_LIMIT = 64
 ROUTE_LIMIT = 400
+HISTORY_LIMIT = 120
 
 # Generic pattern: the API accepts whatever fleet the simulator generates and
 # ignores old/stale IDs from earlier test runs.
@@ -108,6 +109,9 @@ vehicles: dict[str, dict] = {}
 alerts: deque = deque(maxlen=100)
 compliance_docs: deque = deque(maxlen=50)
 trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
+history_by_vehicle: dict[str, deque] = defaultdict(
+    lambda: deque(maxlen=HISTORY_LIMIT)
+)
 stops_by_vehicle: dict[str, list] = {}
 run_ids: dict[str, str] = {}
 network_state = {"depots": [], "route_source": "dynamic"}
@@ -130,6 +134,18 @@ def current_network() -> dict:
         "depots": network_state["depots"],
         "stops": stops,
         "route_source": network_state["route_source"],
+    }
+
+
+def current_history(limit: int = HISTORY_LIMIT) -> dict:
+    """Telemetry history, newest last, grouped by vehicle.
+
+    Only fields received from Condense are stored. Route and trail geometry
+    are deliberately excluded so the history feed stays small.
+    """
+    return {
+        vid: list(samples)[-limit:]
+        for vid, samples in history_by_vehicle.items()
     }
 
 # SSE broadcast — each connected client gets its own queue
@@ -177,6 +193,7 @@ def kafka_thread():
                     run_id = data.get("run_id")
                     if run_id and run_ids.get(vid) != run_id:
                         trails[vid].clear()
+                        history_by_vehicle[vid].clear()
                         stops_by_vehicle.pop(vid, None)
                         network_state["depots"] = clean_depots(data.get("depots"))
                         run_ids[vid] = run_id
@@ -205,6 +222,7 @@ def kafka_thread():
                         for stale in set(vehicles) - active_ids:
                             vehicles.pop(stale, None)
                             trails.pop(stale, None)
+                            history_by_vehicle.pop(stale, None)
                             stops_by_vehicle.pop(stale, None)
                             run_ids.pop(stale, None)
 
@@ -225,7 +243,36 @@ def kafka_thread():
                         "stops":                 stops,
                         "trail":                 list(trail),
                         "last_updated":          data.get("timestamp"),
+                        "run_id":                run_id,
                     }
+
+                    # Per-vehicle history for the dashboard History tab. This
+                    # is still API data — only the route/trail geometry and
+                    # other bulky fields are omitted.
+                    sample = {
+                        key: vehicles[vid].get(key)
+                        for key in (
+                            "vehicle_id",
+                            "vehicle_name",
+                            "cargo_type",
+                            "timestamp",
+                            "temperature_celsius",
+                            "setpoint_celsius",
+                            "deviation",
+                            "severity",
+                            "cause",
+                            "rate_of_change_per_min",
+                            "speed_kmh",
+                            "latitude",
+                            "longitude",
+                            "run_id",
+                        )
+                    }
+                    sample["timestamp"] = vehicles[vid]["last_updated"]
+                    recent = history_by_vehicle[vid]
+                    if not recent or recent[-1] != sample:
+                        recent.append(sample)
+
                     # Broadcast the enriched record so the UI gets trail + route.
                     data = vehicles[vid]
             elif tag == "alerts":
@@ -285,6 +332,11 @@ def get_compliance(limit: int = 10):
     return list(compliance_docs)[:limit]
 
 
+@app.get("/api/history")
+def get_history(limit: int = 60):
+    return current_history(limit=min(limit, HISTORY_LIMIT))
+
+
 @app.get("/events")
 async def sse():
     """Server-Sent Events stream — delivers snapshot then live events."""
@@ -300,6 +352,7 @@ async def sse():
                 "alerts":     list(alerts)[:20],
                 "compliance": list(compliance_docs)[:10],
                 "network": current_network(),
+                "history": current_history(limit=60),
             },
         }
         yield f"data: {json.dumps(snapshot)}\n\n"

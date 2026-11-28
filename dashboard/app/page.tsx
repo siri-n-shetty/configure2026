@@ -83,6 +83,7 @@ export interface Vehicle {
   stops?: RoutePoint[];
   trail?: TrailPoint[];
   last_updated: string | null;
+  run_id?: string;
 }
 
 export interface Depot {
@@ -133,6 +134,42 @@ export interface ComplianceDoc {
   setpoint_celsius: number;
   cause: string;
   regulatory_risk: "HIGH" | "MEDIUM" | "LOW";
+}
+
+export interface TelemetrySample {
+  vehicle_id: string;
+  vehicle_name?: string;
+  cargo_type?: string;
+  timestamp: string | null;
+  temperature_celsius: number | null;
+  setpoint_celsius: number;
+  deviation: number | null;
+  severity: string;
+  cause: string;
+  rate_of_change_per_min: number;
+  speed_kmh?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  run_id?: string;
+}
+
+function telemetrySample(v: Vehicle): TelemetrySample {
+  return {
+    vehicle_id: v.vehicle_id,
+    vehicle_name: v.vehicle_name,
+    cargo_type: v.cargo_type,
+    timestamp: v.last_updated,
+    temperature_celsius: v.temperature_celsius,
+    setpoint_celsius: v.setpoint_celsius,
+    deviation: v.deviation,
+    severity: v.severity,
+    cause: v.cause,
+    rate_of_change_per_min: v.rate_of_change_per_min,
+    speed_kmh: v.speed_kmh,
+    latitude: v.latitude,
+    longitude: v.longitude,
+    run_id: v.run_id,
+  };
 }
 
 function MetricGuide() {
@@ -268,6 +305,7 @@ export default function Dashboard() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
+  const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});
   const [network, setNetwork] = useState<NetworkData>({
     depots: [],
     stops: [],
@@ -297,13 +335,15 @@ export default function Dashboard() {
       fetchJson<Vehicle[]>("/api/vehicles"),
       fetchJson<Alert[]>("/api/alerts"),
       fetchJson<ComplianceDoc[]>("/api/compliance"),
+      fetchJson<Record<string, TelemetrySample[]>>("/api/history"),
       fetchJson<NetworkData>("/api/network"),
     ])
-      .then(([vs, as, cs, net]) => {
+      .then(([vs, as, cs, hist, net]) => {
         if (!active) return;
         setVehicles(vs);
         setAlerts(as);
         setCompliance(cs);
+        setHistory(hist);
         setNetwork(net);
       })
       .catch(() => {
@@ -329,11 +369,13 @@ export default function Dashboard() {
           vehicles: Vehicle[];
           alerts: Alert[];
           compliance: ComplianceDoc[];
+          history?: Record<string, TelemetrySample[]>;
           network?: NetworkData;
         };
         setVehicles(snap.vehicles ?? []);
         setAlerts(snap.alerts ?? []);
         setCompliance(snap.compliance ?? []);
+        setHistory(snap.history ?? {});
         if (snap.network) setNetwork(snap.network);
         return;
       }
@@ -351,6 +393,23 @@ export default function Dashboard() {
             return next;
           }
           return [...prev, v];
+        });
+
+        setHistory((prev) => {
+          const sample = telemetrySample(v);
+          const existing = prev[v.vehicle_id] ?? [];
+          const last = existing[existing.length - 1];
+          if (last?.timestamp === sample.timestamp) return prev;
+
+          // A new simulator run generates a new fleet; do not mix old samples.
+          const base =
+            last?.run_id && sample.run_id && last.run_id !== sample.run_id
+              ? []
+              : existing;
+          return {
+            ...prev,
+            [v.vehicle_id]: [...base, sample].slice(-60),
+          };
         });
         return;
       }
@@ -559,6 +618,7 @@ export default function Dashboard() {
               vehicles={vehicles}
               alerts={alerts}
               compliance={compliance}
+              history={history}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
             />
