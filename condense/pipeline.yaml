@@ -1,0 +1,164 @@
+# Condense Pipeline: Cold-Chain Compliance Monitoring
+#
+# This file documents the pipeline to configure in your Condense workspace.
+# The Python processor (processor/main.py) implements identical logic and
+# can run as a local fallback during development.
+#
+# Thresholds (keep in sync with processor/main.py):
+#   RATE_WARN        = 0.15 °C/min  → "warning"
+#   RATE_CRIT        = 0.30 °C/min  → "predicted_breach" (door must be closed)
+#   BREACH_DEVIATION = 2.0  °C      → "active_breach"
+#   WINDOW           = 60   seconds (12 × 5 s readings)
+
+pipeline:
+  name: cold-chain-compliance
+  description: >
+    Real-time cold-chain monitoring. Detects refrigeration failures before
+    a breach occurs, classifies the root cause (door vs unit failure), and
+    generates tamper-evident compliance documents automatically.
+
+  # ── Sources ──────────────────────────────────────────────────────────────
+
+  sources:
+
+    - id: temperature-source
+      type: kafka
+      config:
+        topic: git-configure_cold-chain.temperature
+        value_format: JSON
+        # Schema:
+        #   vehicle_id, vehicle_name, cargo_type, timestamp,
+        #   temperature_celsius, setpoint_celsius, deviation,
+        #   refrigeration_state, door_open, latitude, longitude
+
+    - id: door-source
+      type: kafka
+      config:
+        topic: git-configure_cold-chain.doors
+        value_format: JSON
+        # Schema:
+        #   vehicle_id, vehicle_name, cargo_type, timestamp,
+        #   door_state ("open"|"close"), latitude, longitude, stop_name,
+        #   duration_open_seconds (on close events)
+
+    - id: gps-source
+      type: kafka
+      config:
+        topic: git-configure_cold-chain.gps
+        value_format: JSON
+        # Schema:
+        #   vehicle_id, vehicle_name, cargo_type, timestamp,
+        #   latitude, longitude, speed_kmh
+
+  # ── Transforms ───────────────────────────────────────────────────────────
+
+  transforms:
+
+    # 1. Sliding-window rate-of-change over the last 60 seconds of temperature
+    - id: rate-of-change
+      type: window_aggregate
+      input: temperature-source
+      config:
+        partition_by: vehicle_id
+        window_type: sliding
+        window_duration_seconds: 60
+        aggregations:
+          - output_field: rate_of_change_per_min
+            expression: >
+              (LAST(temperature_celsius) - FIRST(temperature_celsius))
+              / (LAST(event_time_seconds) - FIRST(event_time_seconds)) * 60
+          - output_field: window_min_temp
+            expression: MIN(temperature_celsius)
+          - output_field: window_max_temp
+            expression: MAX(temperature_celsius)
+
+    # 2. Join temperature (enriched with rate-of-change) + latest door state
+    - id: join-temp-door
+      type: stream_table_join
+      inputs:
+        stream: rate-of-change
+        table:  door-source
+      config:
+        join_key: vehicle_id
+        table_field: door_state    # keep latest door state per vehicle
+        output_field: door_state
+        default_value: closed
+
+    # 3. Classify severity based on rate-of-change and deviation
+    - id: classify
+      type: map
+      input: join-temp-door
+      config:
+        expressions:
+          severity: >
+            CASE
+              WHEN temperature_celsius - setpoint_celsius >= 2.0
+                THEN 'active_breach'
+              WHEN rate_of_change_per_min >= 0.30 AND door_state = 'closed'
+                THEN 'predicted_breach'
+              WHEN rate_of_change_per_min >= 0.15
+                THEN 'warning'
+              ELSE 'normal'
+            END
+
+          cause: >
+            CASE
+              WHEN door_state = 'open'
+                THEN 'door_open'
+              WHEN rate_of_change_per_min >= 0.15 AND door_state = 'closed'
+                THEN 'refrigeration_failure'
+              ELSE 'normal_operation'
+            END
+
+          predicted_breach_minutes: >
+            CASE
+              WHEN severity = 'predicted_breach' AND rate_of_change_per_min > 0
+              THEN (2.0 - (temperature_celsius - setpoint_celsius)) / rate_of_change_per_min
+              ELSE NULL
+            END
+
+    # 4. Filter: only non-normal events go to alerts
+    - id: filter-alerts
+      type: filter
+      input: classify
+      config:
+        condition: "severity != 'normal'"
+
+    # 5. Enrich GPS coordinates onto classified events (latest position per vehicle)
+    - id: enrich-gps
+      type: stream_table_join
+      inputs:
+        stream: classify
+        table:  gps-source
+      config:
+        join_key: vehicle_id
+        fields: [latitude, longitude]
+
+  # ── Sinks ─────────────────────────────────────────────────────────────────
+
+  sinks:
+
+    # All enriched telemetry → dashboard consumption
+    - id: telemetry-sink
+      type: kafka
+      input: enrich-gps
+      config:
+        topic: git-configure_cold-chain.telemetry
+        value_format: JSON
+
+    # Non-normal events → alert feed
+    - id: alerts-sink
+      type: kafka
+      input: filter-alerts
+      config:
+        topic: git-configure_cold-chain.alerts
+        value_format: JSON
+
+    # Active breaches → compliance evidence (severity change detection)
+    - id: compliance-sink
+      type: kafka
+      input: classify
+      config:
+        topic: git-configure_cold-chain.compliance
+        value_format: JSON
+        filter: "severity = 'active_breach'"
