@@ -2,20 +2,20 @@
 
 ```mermaid
 flowchart LR
-    Sim[Simulator\nPython] -->|temperature / doors / GPS| In[(Condense Kafka\ngit-configure_cold-chain.*)]
-    In --> Proc[Condense application\nColdChain v2 engine]
+    Sim[Simulator<br/>Python] -->|temperature / doors / GPS| In[(Condense Kafka<br/>git-configure_cold-chain.*)]
+    In --> Proc[Condense application<br/>ColdChain v2 engine]
     Proc -->|telemetry| OutT[(telemetry topic)]
     Proc -->|alerts| OutA[(alerts topic)]
     Proc -->|compliance| OutC[(compliance topic)]
-    OutT --> API[FastAPI consumer\nSSE + REST]
+    OutT --> API[FastAPI consumer<br/>SSE + REST]
     OutA --> API
     OutC --> API
-    API --> DB[(SQLite durable state\nvehicles / incidents / alerts / evidence / history)]
-    API --> UI[Next.js dashboard\n3D globe + 2D map]
+    API --> DB[(SQLite durable state<br/>vehicles / incidents / alerts / evidence / history)]
+    API --> UI[Next.js dashboard<br/>3D globe + 2D map]
     UI <-->|SSE snapshot and live events| API
-    UI --> OSRM[OSRM demo router\nclosed road loops]
-    UI --> Imagery[ArcGIS World Imagery\nCesium CDN tiles]
-    UI --> OSM[OpenStreetMap tiles\nLeaflet 2D view]
+    UI --> OSRM[OSRM demo router<br/>closed road loops]
+    UI --> Imagery[ArcGIS World Imagery<br/>Cesium CDN tiles]
+    UI --> OSM[OpenStreetMap tiles<br/>Leaflet 2D view]
 
     classDef condense fill:#0e7490,stroke:#67e8f9,color:#fff;
     classDef store fill:#1e293b,stroke:#94a3b8,color:#fff;
