@@ -8,6 +8,8 @@ import {
 } from "react";
 import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
+import VehicleDetailPanel from "../components/VehicleDetailPanel";
+import { canShowAllNormal } from "../lib/status";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
 import type { MapView } from "../lib/mapView";
@@ -66,6 +68,30 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 export type RoutePoint = [number, number, string?];
 export type TrailPoint = [number, number];
 
+export interface Incident {
+  incident_id: string;
+  vehicle_id: string;
+  vehicle_name: string;
+  cargo_type: string;
+  start_time: string;
+  last_event_time: string;
+  end_time: string | null;
+  status: "open" | "resolved";
+  severity: string;
+  excursion_type: "hot" | "cold" | "mixed" | null;
+  breach_start: string | null;
+  min_temperature: number | null;
+  max_temperature: number | null;
+  observed_min_celsius?: number | null;
+  observed_max_celsius?: number | null;
+  cause: string;
+  cause_confidence?: string;
+  simulated?: boolean;
+  rule_version?: string;
+  events?: Alert[];
+  evidence?: ComplianceDoc | null;
+}
+
 export interface Vehicle {
   vehicle_id: string;
   vehicle_name: string;
@@ -74,16 +100,36 @@ export interface Vehicle {
   longitude: number | null;
   temperature_celsius: number | null;
   setpoint_celsius: number;
+  min_allowed_celsius: number | null;
+  max_allowed_celsius: number | null;
   deviation: number | null;
-  severity: "normal" | "warning" | "predicted_breach" | "active_breach";
+  severity: "normal" | "warning" | "predicted_breach" | "active_breach" | "cold_breach" | "recovering" | "unknown";
   cause: string;
+  cause_confidence?: string;
   rate_of_change_per_min: number;
+  trend_ready?: boolean;
+  predicted_breach_minutes?: number | null;
+  door_open?: boolean | null;
+  door_state?: string;
+  refrigeration_state?: string;
+  temperature_source?: string;
+  simulated?: boolean;
+  rule_version?: string;
+  incident?: Incident | null;
   speed_kmh?: number | null;
   route?: RoutePoint[];
   stops?: RoutePoint[];
   trail?: TrailPoint[];
   last_updated: string | null;
   run_id?: string;
+}
+
+export interface TempReading {
+  ts: number;
+  temp: number;
+  severity: string;
+  doorOpen: boolean | null;
+  rate: number;
 }
 
 export interface Depot {
@@ -118,6 +164,8 @@ export interface Alert {
   cause: string;
   current_temp: number;
   setpoint_celsius: number;
+  min_allowed_celsius?: number | null;
+  max_allowed_celsius?: number | null;
   predicted_breach_minutes: number | null;
   message: string;
 }
@@ -131,9 +179,17 @@ export interface ComplianceDoc {
   breach_start: string;
   breach_end: string;
   peak_temperature: number;
+  observed_min_temperature?: number | null;
+  observed_max_temperature?: number | null;
+  excursion_type?: string;
   setpoint_celsius: number;
   cause: string;
-  regulatory_risk: "HIGH" | "MEDIUM" | "LOW";
+  cause_confidence?: string;
+  regulatory_risk: "HIGH" | "MEDIUM" | "LOW" | "UNASSESSED";
+  incident_type?: string;
+  min_temperature?: number | null;
+  max_temperature?: number | null;
+  simulated?: boolean;
 }
 
 export interface TelemetrySample {
@@ -143,6 +199,8 @@ export interface TelemetrySample {
   timestamp: string | null;
   temperature_celsius: number | null;
   setpoint_celsius: number;
+  min_allowed_celsius?: number | null;
+  max_allowed_celsius?: number | null;
   deviation: number | null;
   severity: string;
   cause: string;
@@ -161,6 +219,8 @@ function telemetrySample(v: Vehicle): TelemetrySample {
     timestamp: v.last_updated,
     temperature_celsius: v.temperature_celsius,
     setpoint_celsius: v.setpoint_celsius,
+    min_allowed_celsius: v.min_allowed_celsius,
+    max_allowed_celsius: v.max_allowed_celsius,
     deviation: v.deviation,
     severity: v.severity,
     cause: v.cause,
@@ -170,6 +230,20 @@ function telemetrySample(v: Vehicle): TelemetrySample {
     longitude: v.longitude,
     run_id: v.run_id,
   };
+}
+
+function toTempReadings(samples: TelemetrySample[]): TempReading[] {
+  return samples
+    .filter((s) => s.timestamp && s.temperature_celsius != null)
+    .map((s) => ({
+      ts: new Date(s.timestamp as string).getTime(),
+      temp: s.temperature_celsius as number,
+      severity: s.severity,
+      doorOpen: null,
+      rate: s.rate_of_change_per_min || 0,
+    }))
+    .filter((r) => Number.isFinite(r.ts))
+    .sort((a, b) => a.ts - b.ts);
 }
 
 function MetricGuide() {
@@ -193,32 +267,30 @@ function MetricGuide() {
             <div>
               <dt className="font-semibold text-white">Setpoint</dt>
               <dd>
-                The temperature the fridge is programmed to hold. Vaccines and
-                insulin need -20°C under EU GDP / FDA rules; above that, cargo
-                is at risk and must be reported.
+                Programmed cargo temperature for this demo. Event-time rules use
+                the configured lower and upper allowed bounds; these are not
+                validated pharmaceutical limits.
               </dd>
             </div>
             <div>
               <dt className="font-semibold text-white">Deviation</dt>
               <dd>
-                How far the current temperature is above setpoint. +0°C is
-                perfect, +2°C is the breach threshold, +36°C means refrigeration
-                has completely failed.
+                Current temperature relative to setpoint. Positive means too
+                warm; negative means too cold.
               </dd>
             </div>
             <div>
               <dt className="font-semibold text-white">Rate of change</dt>
               <dd>
-                °C per minute. This is the predictive signal: estimated time to
-                breach is roughly (2 - deviation) / rate.
+                Least-squares event-time trend in °C/min. Projections require
+                enough fresh samples and are not a proven failure diagnosis.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">Compliance tab</dt>
+              <dt className="font-semibold text-white">Evidence tab</dt>
               <dd>
-                An audit document is generated when a breach resolves: who,
-                what, when, peak temperature and duration. HIGH RISK means
-                pharmaceutical cargo breached and may need destroying.
+                Generated after a confirmed excursion resolves; records observed
+                min/max and timestamps. It is not certified compliance evidence.
               </dd>
             </div>
           </dl>
@@ -230,19 +302,25 @@ function MetricGuide() {
 
 function SelectedVehiclePanel({
   vehicle,
+  onOpenDetails,
   onClose,
 }: {
   vehicle: Vehicle;
+  onOpenDetails: () => void;
   onClose: () => void;
 }) {
   const color =
     vehicle.severity === "active_breach"
       ? "#ef4444"
-      : vehicle.severity === "predicted_breach"
-        ? "#f97316"
-        : vehicle.severity === "warning"
-          ? "#eab308"
-          : "#22c55e";
+      : vehicle.severity === "cold_breach"
+        ? "#3b82f6"
+        : vehicle.severity === "recovering"
+          ? "#2dd4bf"
+          : vehicle.severity === "predicted_breach"
+            ? "#f97316"
+            : vehicle.severity === "warning"
+              ? "#eab308"
+              : "#22c55e";
 
   return (
     <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl">
@@ -297,6 +375,13 @@ function SelectedVehiclePanel({
       >
         {vehicle.severity.replace(/_/g, " ")}
       </div>
+
+      <button
+        onClick={onOpenDetails}
+        className="mt-3 w-full rounded-md border border-cyan-700 bg-cyan-950/40 px-2 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-900/50"
+      >
+        Details &amp; chart →
+      </button>
     </div>
   );
 }
@@ -305,6 +390,7 @@ export default function Dashboard() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
   const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});
   const [network, setNetwork] = useState<NetworkData>({
     depots: [],
@@ -319,6 +405,7 @@ export default function Dashboard() {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(
     null
   );
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [focusNonce, setFocusNonce] = useState(0);
 
   // REST first load makes the demo render immediately; SSE then keeps it live.
@@ -333,14 +420,16 @@ export default function Dashboard() {
 
     Promise.all([
       fetchJson<Vehicle[]>("/api/vehicles"),
+      fetchJson<Incident[]>("/api/incidents"),
       fetchJson<Alert[]>("/api/alerts"),
       fetchJson<ComplianceDoc[]>("/api/compliance"),
       fetchJson<Record<string, TelemetrySample[]>>("/api/history"),
       fetchJson<NetworkData>("/api/network"),
     ])
-      .then(([vs, as, cs, hist, net]) => {
+      .then(([vs, ins, as, cs, hist, net]) => {
         if (!active) return;
         setVehicles(vs);
+        setIncidents(ins);
         setAlerts(as);
         setCompliance(cs);
         setHistory(hist);
@@ -367,15 +456,18 @@ export default function Dashboard() {
       if (event.type === "snapshot") {
         const snap = event.data as {
           vehicles: Vehicle[];
+          incidents?: Incident[];
           alerts: Alert[];
           compliance: ComplianceDoc[];
           history?: Record<string, TelemetrySample[]>;
+          temp_history?: Record<string, TelemetrySample[]>;
           network?: NetworkData;
         };
         setVehicles(snap.vehicles ?? []);
+        setIncidents(snap.incidents ?? []);
         setAlerts(snap.alerts ?? []);
         setCompliance(snap.compliance ?? []);
-        setHistory(snap.history ?? {});
+        setHistory(snap.history ?? snap.temp_history ?? {});
         if (snap.network) setNetwork(snap.network);
         return;
       }
@@ -408,8 +500,24 @@ export default function Dashboard() {
               : existing;
           return {
             ...prev,
-            [v.vehicle_id]: [...base, sample].slice(-60),
+            [v.vehicle_id]: [...base, sample].slice(-120),
           };
+        });
+        return;
+      }
+
+      if (event.type === "incidents") {
+        const incident = event.data as Incident;
+        setIncidents((prev) => {
+          const idx = prev.findIndex(
+            (i) => i.incident_id === incident.incident_id
+          );
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = incident;
+            return next;
+          }
+          return [incident, ...prev];
         });
         return;
       }
@@ -438,6 +546,10 @@ export default function Dashboard() {
   const selectedVehicle = vehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
+  const detailVehicle = incidents.find(
+    (i) => i.vehicle_id === selectedVehicleId && i.status === "open"
+  );
+  const detailHistory = toTempReadings(history[selectedVehicleId ?? ""] ?? []);
 
   const selectVehicle = (vehicleId: string) => {
     setSelectedVehicleId(vehicleId);
@@ -607,7 +719,11 @@ export default function Dashboard() {
           {selectedVehicle && (
             <SelectedVehiclePanel
               vehicle={selectedVehicle}
-              onClose={() => setSelectedVehicleId(null)}
+              onOpenDetails={() => setDetailsOpen(true)}
+              onClose={() => {
+                setSelectedVehicleId(null);
+                setDetailsOpen(false);
+              }}
             />
           )}
         </div>
@@ -616,15 +732,28 @@ export default function Dashboard() {
           <aside className="w-72 shrink-0 border-l border-gray-800 bg-gray-900">
             <AlertFeed
               vehicles={vehicles}
+              incidents={incidents}
               alerts={alerts}
               compliance={compliance}
               history={history}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
+              canShowAllNormal={canShowAllNormal(vehicles, connected, Date.now())}
             />
           </aside>
         )}
       </main>
+
+      {detailsOpen && selectedVehicle && (
+        <VehicleDetailPanel
+          vehicle={{
+            ...selectedVehicle,
+            incident: detailVehicle ?? selectedVehicle.incident ?? null,
+          }}
+          history={detailHistory}
+          onClose={() => setDetailsOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -44,6 +44,15 @@ body {
   color: #94a3b8;
 }
 
+/* The demo uses ArcGIS tiles directly, not Cesium ion. Hide Cesium's ion
+   credit logo and data-attribution control; Esri imagery credit is rendered
+   by the globe component itself. */
+[data-map="globe"] .cesium-widget-credits,
+[data-map="globe"] .cesium-credit-logoContainer,
+[data-map="globe"] .cesium-credit-expand-link {
+  display: none !important;
+}
+
 /* Fleet cluster count shown inside Leaflet markers */
 .fleet-cluster-tooltip {
   background: transparent !important;

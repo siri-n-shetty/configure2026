@@ -1,8 +1,10 @@
 # Condense Pipeline: Cold-Chain Compliance Monitoring
 #
 # This file documents the pipeline to configure in your Condense workspace.
-# The Python processor (processor/main.py) implements identical logic and
-# can run as a local fallback during development.
+# This YAML is a historical/conceptual graph, NOT a deployable Condense DSL.
+# The current runtime is application_main.py + coldchain.py. Both that runner
+# and processor/main.py use the shared v2 engine; see setup.md for deployment.
+# The joins and expressions below are not the current event-time/state rules.
 #
 # Thresholds (keep in sync with processor/main.py):
 #   RATE_WARN        = 0.15 °C/min  → "warning"
@@ -13,9 +15,9 @@
 pipeline:
   name: cold-chain-compliance
   description: >
-    Real-time cold-chain monitoring. Detects refrigeration failures before
-    a breach occurs, classifies the root cause (door vs unit failure), and
-    generates tamper-evident compliance documents automatically.
+    Conceptual cold-chain graph. The v2 application provides trend-based
+    early warnings, unconfirmed suspected causes and incident evidence;
+    no validated failure diagnosis or tamper-evident storage is claimed.
 
   # ── Sources ──────────────────────────────────────────────────────────────
 

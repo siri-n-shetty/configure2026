@@ -1,258 +1,96 @@
-"""
-Cold-Chain Stream Processor — Python fallback / Condense dev mirror
+"""Local Kafka runner for the same rules used by the Condense application.
 
-Implements the same logic that the Condense pipeline runs in production:
-  - Sliding-window rate-of-change detection on temperature streams
-  - Door-event correlation for causal classification
-  - Alert routing (warning / predicted_breach / active_breach)
-  - Automatic compliance evidence generation on breach resolution
-
-Use this for local development or when Condense is not yet configured.
-In production the Condense pipeline replaces this service entirely.
+Run only one of this runner and the deployed Condense application at a time.
 """
 
 import json
 import os
 import signal
-import time
-from collections import defaultdict, deque
-from datetime import datetime, timezone
+import sys
+from pathlib import Path
 
 from confluent_kafka import Consumer, Producer
 from dotenv import load_dotenv
 
-load_dotenv()
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "condense"))
+from coldchain import Engine
 
-BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093")
-USERNAME  = os.getenv("KAFKA_USERNAME", "git-configure")
-PASSWORD  = os.getenv("KAFKA_PASSWORD", "")
-PREFIX    = os.getenv("TEAM_PREFIX", "git-configure_")
-
-IN_TEMP   = f"{PREFIX}cold-chain.temperature"
-IN_DOORS  = f"{PREFIX}cold-chain.doors"
-IN_GPS    = f"{PREFIX}cold-chain.gps"
-
-OUT_ALERTS     = f"{PREFIX}cold-chain.alerts"
-OUT_COMPLIANCE = f"{PREFIX}cold-chain.compliance"
-OUT_TELEMETRY  = f"{PREFIX}cold-chain.telemetry"
-
-# Thresholds — keep in sync with condense/pipeline.yaml
-WINDOW_READINGS  = 12       # 12 × 5 s = 60 s sliding window
-RATE_WARN        = 0.15     # °C/min  → warning
-RATE_CRIT        = 0.30     # °C/min  → predicted breach (door must be closed)
-BREACH_DEVIATION = 2.0      # °C above setpoint → active breach
-
-KAFKA_CFG = {
-    "bootstrap.servers": BOOTSTRAP,
-    "security.protocol": "SASL_PLAINTEXT",
-    "sasl.mechanism": "SCRAM-SHA-512",
-    "sasl.username": USERNAME,
-    "sasl.password": PASSWORD,
-}
-
-consumer = Consumer({
-    **KAFKA_CFG,
-    "group.id": f"{PREFIX}processor",
-    "auto.offset.reset": "latest",
-    "enable.auto.commit": True,
-})
-consumer.subscribe([IN_TEMP, IN_DOORS, IN_GPS])
-
-producer = Producer(KAFKA_CFG)
-
-
-def pub(topic: str, vid: str, payload: dict):
-    producer.produce(topic, key=vid.encode(), value=json.dumps(payload).encode())
-    producer.poll(0)
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-# ── Per-vehicle state ──────────────────────────────────────────────────────────
-
-temp_history  = defaultdict(lambda: deque(maxlen=WINDOW_READINGS))
-door_state    = defaultdict(lambda: "closed")
-last_gps      = {}
-active_severity = defaultdict(lambda: "normal")
-breach_start    = defaultdict(lambda: None)
-
-
-# ── Processing functions ───────────────────────────────────────────────────────
-
-def process_temperature(msg: dict):
-    vid      = msg["vehicle_id"]
-    temp     = msg["temperature_celsius"]
-    setpoint = msg["setpoint_celsius"]
-    dev      = temp - setpoint
-
-    temp_history[vid].append((time.time(), temp))
-    hist = list(temp_history[vid])
-
-    # Rate of change over the window in °C/min
-    rate = 0.0
-    if len(hist) >= 3:
-        t_span = hist[-1][0] - hist[0][0]
-        t_delta = hist[-1][1] - hist[0][1]
-        rate = (t_delta / t_span * 60) if t_span > 0 else 0.0
-
-    # Classify
-    if dev >= BREACH_DEVIATION:
-        severity = "active_breach"
-    elif rate >= RATE_CRIT and door_state[vid] == "closed":
-        severity = "predicted_breach"
-    elif rate >= RATE_WARN:
-        severity = "warning"
-    else:
-        severity = "normal"
-
-    # Determine root cause
-    if door_state[vid] == "open":
-        cause = "door_open"
-    elif rate >= RATE_WARN and door_state[vid] == "closed":
-        cause = "refrigeration_failure"
-    else:
-        cause = "normal_operation"
-
-    gps = last_gps.get(vid, {})
-    lat = gps.get("latitude") or msg.get("latitude")
-    lon = gps.get("longitude") or msg.get("longitude")
-
-    # Enrich and route to telemetry
-    pub(OUT_TELEMETRY, vid, {
-        **msg,
-        "event_type": "telemetry",
-        "severity": severity,
-        "cause": cause,
-        "rate_of_change_per_min": round(rate, 3),
-        "latitude": lat,
-        "longitude": lon,
-    })
-
-    prev = active_severity[vid]
-
-    # Fire alert on severity escalation
-    if severity != "normal" and severity != prev:
-        active_severity[vid] = severity
-        mins_to_breach = None
-        if severity == "predicted_breach" and rate > 0:
-            mins_to_breach = round((BREACH_DEVIATION - dev) / rate, 1)
-
-        alert = {
-            "event_type": "alert",
-            "alert_id": f"ALT-{vid}-{int(time.time())}",
-            "vehicle_id": vid,
-            "vehicle_name": msg["vehicle_name"],
-            "cargo_type": msg["cargo_type"],
-            "timestamp": now_iso(),
-            "severity": severity,
-            "cause": cause,
-            "current_temp": round(temp, 2),
-            "setpoint_celsius": setpoint,
-            "rate_of_change_per_min": round(rate, 3),
-            "predicted_breach_minutes": mins_to_breach,
-            "latitude": lat,
-            "longitude": lon,
-            "message": _build_message(severity, cause, vid, mins_to_breach, temp, setpoint),
-        }
-        pub(OUT_ALERTS, vid, alert)
-        print(f"[processor] 🚨 ALERT {severity.upper()} — {msg['vehicle_name']}: {alert['message']}")
-
-        if severity == "active_breach" and breach_start[vid] is None:
-            breach_start[vid] = now_iso()
-
-    # Breach resolved → generate compliance document
-    elif severity == "normal" and prev not in ("normal", None):
-        active_severity[vid] = "normal"
-        if breach_start[vid]:
-            phi_cargo = msg["cargo_type"] in ("vaccines", "insulin", "blood_samples")
-            pub(OUT_COMPLIANCE, vid, {
-                "event_type": "compliance",
-                "evidence_id": f"EVD-{vid}-{int(time.time())}",
-                "vehicle_id": vid,
-                "vehicle_name": msg["vehicle_name"],
-                "cargo_type": msg["cargo_type"],
-                "timestamp": now_iso(),
-                "incident_type": "temperature_breach_resolved",
-                "breach_start": breach_start[vid],
-                "breach_end": now_iso(),
-                "peak_temperature": round(temp, 2),
-                "setpoint_celsius": setpoint,
-                "cause": cause,
-                "regulatory_risk": "HIGH" if phi_cargo else "MEDIUM",
-                "latitude": lat,
-                "longitude": lon,
-            })
-            breach_start[vid] = None
-            print(f"[processor] 📋 Compliance document generated for {vid}")
-
-
-def process_door(msg: dict):
-    vid   = msg["vehicle_id"]
-    state = msg["door_state"]
-    door_state[vid] = state
-    pub(OUT_TELEMETRY, vid, {**msg, "event_type": "door_telemetry"})
-
-
-def process_gps(msg: dict):
-    vid = msg["vehicle_id"]
-    last_gps[vid] = msg
-    pub(OUT_TELEMETRY, vid, {**msg, "event_type": "gps_telemetry"})
-
-
-def _build_message(severity: str, cause: str, vid: str,
-                   mins: float, temp: float, setpoint: float) -> str:
-    cause_str = cause.replace("_", " ")
-    if severity == "predicted_breach":
-        t = f"{mins:.0f}" if mins is not None else "?"
-        return (f"[{vid}] Predicted breach in {t} min — {cause_str} "
-                f"(current {temp:.1f}°C, setpoint {setpoint}°C)")
-    if severity == "active_breach":
-        return (f"[{vid}] ACTIVE BREACH — {cause_str} "
-                f"(temp {temp:.1f}°C, setpoint {setpoint}°C)")
-    if severity == "warning":
-        return f"[{vid}] Warning — temperature rising ({temp:.1f}°C)"
-    return ""
-
-
-# ── Main ───────────────────────────────────────────────────────────────────────
 
 def main():
-    print(f"[processor] Listening on {IN_TEMP}, {IN_DOORS}, {IN_GPS}")
-    print(f"[processor] Publishing to {OUT_ALERTS}, {OUT_COMPLIANCE}, {OUT_TELEMETRY}")
-
+    load_dotenv()
+    prefix = os.getenv("TEAM_PREFIX", "git-configure_")
+    config = {
+        "bootstrap.servers": os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093"),
+        "security.protocol": os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT"),
+        "sasl.mechanism": "SCRAM-SHA-512", "sasl.username": os.getenv("KAFKA_USERNAME", "git-configure"),
+        "sasl.password": os.environ["KAFKA_PASSWORD"],
+    }
+    consumer = Consumer({**config, "group.id": f"{prefix}processor", "auto.offset.reset": "latest", "enable.auto.commit": False})
+    consumer.subscribe([f"{prefix}cold-chain.{suffix}" for suffix in ("temperature", "doors", "gps")])
+    producer = Producer(config)
+    engine = Engine(os.getenv("PROCESSOR_STATE_DB", "coldchain_processor.sqlite3"))
     running = True
 
-    def stop(sig, frame):
+    def stop(*_):
         nonlocal running
         running = False
 
+    def deliver_pending():
+        for event_id, outputs in engine.pending():
+            errors = []
+            for kind, suffix in (("telemetry", "telemetry"), ("alert", "alerts"), ("evidence", "compliance")):
+                payload = outputs[kind]
+                if payload:
+                    producer.produce(
+                        f"{prefix}cold-chain.{suffix}", key=payload["vehicle_id"].encode(),
+                        value=json.dumps(payload).encode(),
+                        on_delivery=lambda err, _: errors.append(err) if err else None,
+                    )
+            if producer.flush(30) or errors:
+                raise RuntimeError(f"Kafka delivery failed: {errors}")
+            engine.acknowledge(event_id)
+
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
-
-    while running:
-        msg = consumer.poll(1.0)
-        if msg is None:
-            continue
-        if msg.error():
-            print(f"[processor] Consumer error: {msg.error()}")
-            continue
-        try:
-            data  = json.loads(msg.value().decode())
-            topic = msg.topic()
-            if topic == IN_TEMP:
-                process_temperature(data)
-            elif topic == IN_DOORS:
-                process_door(data)
-            elif topic == IN_GPS:
-                process_gps(data)
-        except Exception as exc:
-            print(f"[processor] Error: {exc}")
-
-    consumer.close()
-    producer.flush(5)
-    print("[processor] Done.")
+    try:
+        deliver_pending()
+        print("[processor] Shared event-time rules started")
+        while running:
+            message = consumer.poll(1.0)
+            if message is None:
+                continue
+            if message.error():
+                print(f"[processor] Kafka error: {message.error()}")
+                continue
+            try:
+                raw = json.loads(message.value().decode())
+                kind = message.topic().rsplit(".", 1)[-1]
+                if kind == "temperature":
+                    engine.process(raw)
+                else:
+                    vid = str(raw.get("vehicle_id", raw.get("vehicleId", ""))).strip()
+                    if not vid:
+                        raise ValueError("Missing vehicle ID")
+                    if kind == "doors":
+                        door = raw.get("door_state")
+                        door = "closed" if door == "close" else door
+                        if door not in ("open", "closed"):
+                            raise ValueError("Invalid door state")
+                        engine.update_sensor(vid, raw.get("timestamp"), "door_state", door)
+                    else:
+                        loc = raw.get("location") or {}
+                        lat, lon = raw.get("latitude", loc.get("lat")), raw.get("longitude", loc.get("lon"))
+                        if lat is None or lon is None or not (-90 <= float(lat) <= 90 and -180 <= float(lon) <= 180):
+                            raise ValueError("Invalid GPS coordinates")
+                        engine.update_sensor(vid, raw.get("timestamp"), "gps", [float(lat), float(lon)])
+            except (ValueError, UnicodeDecodeError, TypeError) as exc:
+                print(f"[processor] Rejected input at offset {message.offset()}: {exc}")
+            deliver_pending()
+            consumer.commit(message=message, asynchronous=False)
+    finally:
+        producer.flush(30)
+        consumer.close()
+        engine.close()
 
 
 if __name__ == "__main__":

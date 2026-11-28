@@ -2,9 +2,10 @@
 Cold-Chain Vehicle Simulator
 Publishes temperature, door, and GPS events to Kafka for Condense to process.
 
-The fleet size, vehicle identities and stop coordinates are generated at
+The fleet size, vehicle identities and internal waypoints are generated at
 startup from environment variables. Road geometry is requested from OSRM for
-every vehicle, so nothing is hardcoded in this file.
+every vehicle; the waypoints are simulation inputs and are not published as
+stops or depots.
 """
 
 import json
@@ -56,6 +57,13 @@ producer = Producer({
 
 
 def publish(topic: str, vehicle_id: str, payload: dict):
+    payload = {
+        **payload,
+        "simulated": True,
+        "rule_version": "coldchain-v2",
+        "temperature_source": "synthetic_cargo_sensor",
+        "cargo_profile_source": "configured_demo_bounds",
+    }
     producer.produce(topic, key=vehicle_id.encode(), value=json.dumps(payload).encode())
     producer.poll(0)
 
@@ -155,6 +163,8 @@ def temp_event(v: Vehicle) -> dict:
         "timestamp": now_iso(),
         "temperature_celsius": round(v.temp, 2),
         "setpoint_celsius": v.setpoint,
+        "min_allowed_celsius": round(v.setpoint - 5, 2),
+        "max_allowed_celsius": round(v.setpoint + 2, 2),
         "deviation": round(v.temp - v.setpoint, 2),
         "refrigeration_state": v.state,
         "door_open": v.door_open,

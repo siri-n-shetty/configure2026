@@ -42,13 +42,19 @@ const SEVERITY_COLOR: Record<string, string> = {
   warning: "#eab308",
   predicted_breach: "#f97316",
   active_breach: "#ef4444",
+  cold_breach: "#3b82f6",
+  recovering: "#2dd4bf",
+  unknown: "#9ca3af",
 };
 
 const SEVERITY_RANK: Record<string, number> = {
   active_breach: 0,
+  cold_breach: 0,
   predicted_breach: 1,
   warning: 2,
-  normal: 3,
+  recovering: 3,
+  normal: 4,
+  unknown: 5,
 };
 
 const WEB_MERCATOR_METERS_PER_PIXEL = 156543.03392804097;
@@ -611,10 +617,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
     };
 
     if (lod === "local") {
-      const buckets: Vehicle[][] = [[], [], [], []];
+      const buckets: Vehicle[][] = [[], [], [], [], [], []];
       for (const v of vehicles) {
         if (!validPosition(v)) continue;
-        buckets[SEVERITY_RANK[v.severity] ?? 3].push(v);
+        buckets[SEVERITY_RANK[v.severity] ?? 5].push(v);
       }
 
       const localVehicles = buckets.flat().slice(0, MAX_LOCAL_VEHICLES);
@@ -807,7 +813,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#030712]">
-      <div ref={containerRef} className="absolute inset-0" />
+      <div ref={containerRef} data-map="globe" className="absolute inset-0" />
+      <div className="pointer-events-none absolute bottom-1 right-2 z-[5] text-[9px] text-gray-500">
+        Imagery © Esri, Maxar, Earthstar Geographics
+      </div>
 
       {!ready && !error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">

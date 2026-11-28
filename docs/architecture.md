@@ -1,0 +1,42 @@
+# Architecture
+
+```mermaid
+flowchart LR
+    Sim[Simulator\nPython] -->|temperature / doors / GPS| In[(Condense Kafka\ngit-configure_cold-chain.*)]
+    In --> Proc[Condense application\nColdChain v2 engine]
+    Proc -->|telemetry| OutT[(telemetry topic)]
+    Proc -->|alerts| OutA[(alerts topic)]
+    Proc -->|compliance| OutC[(compliance topic)]
+    OutT --> API[FastAPI consumer\nSSE + REST]
+    OutA --> API
+    OutC --> API
+    API --> DB[(SQLite durable state\nvehicles / incidents / alerts / evidence / history)]
+    API --> UI[Next.js dashboard\n3D globe + 2D map]
+    UI <-->|SSE snapshot and live events| API
+    UI --> OSRM[OSRM demo router\nclosed road loops]
+    UI --> Imagery[ArcGIS World Imagery\nCesium CDN tiles]
+    UI --> OSM[OpenStreetMap tiles\nLeaflet 2D view]
+
+    classDef condense fill:#0e7490,stroke:#67e8f9,color:#fff;
+    classDef store fill:#1e293b,stroke:#94a3b8,color:#fff;
+    class In,Proc,OutT,OutA,OutC condense;
+    class DB store;
+```
+
+## Data flow
+
+1. The simulator generates a fresh fleet, internal waypoints and closed OSRM road loops at startup. It publishes temperature every 5 seconds, door events and GPS events to team-prefixed Condense Kafka topics.
+2. The Condense application consumes **temperature** as the authoritative cargo stream and uses door/GPS observations only as labelled context. It computes event-time trend, severity, suspected cause, incident state and recovery evidence, then routes telemetry, alerts and compliance records back to Kafka.
+3. The FastAPI service consumes those output topics, validates stale IDs and implausible GPS, persists durable state in SQLite, and exposes REST plus Server-Sent Events.
+4. The Next.js dashboard renders a satellite 3D globe and a 2D Leaflet map from the same live feed. Mode switching preserves camera centre and zoom. Only the selected vehicle draws its road route and recent GPS trail.
+
+## Local fallback
+
+`processor/main.py` can run the same `condense/coldchain.py` engine locally when the Condense application is not deployed. Do not run the local processor and the Condense application at the same time; both would consume the same input topics.
+
+## External services
+
+- OSRM demo router for closed road loops (no synthetic stops or depots are published).
+- ArcGIS World Imagery raster tiles for the globe; Esri/Maxar/Earthstar Geographics credit is shown in the globe.
+- OpenStreetMap raster tiles for the 2D map; Leaflet attribution is retained.
+- jsDelivr CDN for the CesiumJS build. No Cesium ion token is used.

@@ -4,31 +4,48 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Alert,
   ComplianceDoc,
+  Incident,
   TelemetrySample,
   Vehicle,
 } from "../app/page";
 
 const SEVERITY_COLOR: Record<string, string> = {
-  normal:           "#22c55e",
-  warning:          "#eab308",
+  normal: "#22c55e",
+  warning: "#eab308",
   predicted_breach: "#f97316",
-  active_breach:    "#ef4444",
+  active_breach: "#ef4444",
+  cold_breach: "#3b82f6",
+  recovering: "#2dd4bf",
+  unknown: "#9ca3af",
 };
 
 const SEVERITY_BG: Record<string, string> = {
-  normal:           "bg-green-900/30 border-green-800",
-  warning:          "bg-yellow-900/30 border-yellow-800",
+  normal: "bg-green-900/30 border-green-800",
+  warning: "bg-yellow-900/30 border-yellow-800",
   predicted_breach: "bg-orange-900/30 border-orange-800",
-  active_breach:    "bg-red-900/30 border-red-800",
+  active_breach: "bg-red-900/30 border-red-800",
+  cold_breach: "bg-blue-900/30 border-blue-800",
+  recovering: "bg-teal-900/30 border-teal-800",
+};
+
+const SEV_LABEL: Record<string, string> = {
+  warning: "Warning",
+  predicted_breach: "Predicted",
+  active_breach: "Hot excursion",
+  cold_breach: "Cold excursion",
+  recovering: "Recovering",
+  normal: "Resolved",
+  unknown: "Unknown",
 };
 
 const RISK_COLOR: Record<string, string> = {
-  HIGH:   "text-red-400",
+  HIGH: "text-red-400",
   MEDIUM: "text-yellow-400",
-  LOW:    "text-green-400",
+  LOW: "text-green-400",
+  UNASSESSED: "text-gray-400",
 };
 
-type TabKey = "fleet" | "alerts" | "history" | "compliance";
+type TabKey = "fleet" | "alerts" | "incidents" | "history" | "docs";
 type HistoryKind = "telemetry" | "alert" | "document";
 
 interface HistoryItem {
@@ -69,6 +86,13 @@ function formatTime(ts: string | null | undefined): string {
     minute: "2-digit",
     second: "2-digit",
   });
+}
+
+function duration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
 }
 
 function FleetRow({
@@ -141,9 +165,9 @@ function AlertCard({
   alert: Alert;
   onSelect?: (vehicleId: string) => void;
 }) {
-  const color  = SEVERITY_COLOR[alert.severity] ?? "#9ca3af";
-  const bg     = SEVERITY_BG[alert.severity]    ?? "bg-gray-800 border-gray-700";
-  const label  = alert.severity.replace(/_/g, " ").toUpperCase();
+  const color = SEVERITY_COLOR[alert.severity] ?? "#9ca3af";
+  const bg = SEVERITY_BG[alert.severity] ?? "bg-gray-800 border-gray-700";
+  const label = alert.severity.replace(/_/g, " ").toUpperCase();
 
   return (
     <button
@@ -173,38 +197,159 @@ function AlertCard({
   );
 }
 
+function IncidentCard({
+  incident,
+  now,
+  onSelect,
+}: {
+  incident: Incident;
+  now: number;
+  onSelect?: (vehicleId: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const resolved = incident.status === "resolved";
+  const color = resolved
+    ? "#6b7280"
+    : SEVERITY_COLOR[incident.severity] ?? "#9ca3af";
+  const elapsed = timestampValue(incident.end_time ?? incident.last_event_time) || now;
+  const start = timestampValue(incident.breach_start ?? incident.start_time);
+  const events = incident.events ?? [];
+
+  return (
+    <div
+      className="rounded-lg border p-3 space-y-2 bg-gray-800/40"
+      style={{ borderColor: color }}
+    >
+      <button
+        type="button"
+        onClick={() => onSelect?.(incident.vehicle_id)}
+        className="flex w-full justify-between items-start gap-2 text-left"
+        title="Select vehicle and centre map"
+      >
+        <div>
+          <div className="text-xs text-gray-400 font-mono" title={incident.incident_id}>
+            {incident.incident_id.slice(0, 12)}…
+          </div>
+          <div className="text-sm font-bold">{incident.vehicle_name}</div>
+        </div>
+        <span
+          className={`text-xs font-bold ${resolved ? "text-green-400" : "text-orange-300"}`}
+        >
+          {resolved ? "RESOLVED" : "OPEN"}
+        </span>
+      </button>
+      <div className="text-xs text-gray-400">
+        {incident.cargo_type?.replace(/_/g, " ")}
+      </div>
+      {incident.simulated && (
+        <div className="text-xs text-blue-300">Synthetic demo evidence</div>
+      )}
+      {events.length > 0 && (
+        <div className="flex flex-wrap gap-1 items-center">
+          {events.map((event, index) => (
+            <span key={event.alert_id} className="flex items-center gap-1 text-[10px]">
+              {index > 0 && <span className="text-gray-500">→</span>}
+              <span
+                className="px-1.5 py-0.5 rounded"
+                style={{
+                  color: SEVERITY_COLOR[event.severity] ?? "#9ca3af",
+                  background: `${SEVERITY_COLOR[event.severity] ?? "#9ca3af"}22`,
+                }}
+              >
+                {SEV_LABEL[event.severity] ?? event.severity}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="text-xs text-gray-300 space-y-1">
+        <div>Elapsed: {duration(elapsed - start)}</div>
+        <div>
+          Min {incident.min_temperature?.toFixed(1) ?? "—"}°C · Max{" "}
+          {incident.max_temperature?.toFixed(1) ?? "—"}°C
+        </div>
+        <div>Suspected cause: {incident.cause?.replace(/_/g, " ")}</div>
+        <div className="text-gray-400">
+          Last evidence: {duration(now - timestampValue(incident.last_event_time))} ago
+        </div>
+      </div>
+      {events.length > 0 && (
+        <>
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="text-xs text-blue-300 hover:text-blue-200"
+          >
+            {expanded ? "Hide timeline" : `Show ${events.length} transitions`}
+          </button>
+          {expanded && (
+            <div className="border-t border-gray-700 pt-2 space-y-2">
+              {events.map((event) => (
+                <div key={event.alert_id} className="text-xs">
+                  <div className="text-gray-400">
+                    {new Date(event.timestamp).toLocaleTimeString()}
+                  </div>
+                  <div style={{ color: SEVERITY_COLOR[event.severity] }}>
+                    {SEV_LABEL[event.severity] ?? event.severity}
+                  </div>
+                  <div className="text-gray-300">{event.message}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ComplianceCard({ doc }: { doc: ComplianceDoc }) {
   const [expanded, setExpanded] = useState(false);
 
   return (
     <div className="p-3 rounded-lg border bg-purple-900/20 border-purple-800 space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-bold text-purple-300">COMPLIANCE RECORD</span>
-        <span className={`text-xs font-bold ${RISK_COLOR[doc.regulatory_risk] ?? "text-gray-400"}`}>
+        <span className="text-xs font-bold text-purple-300">INCIDENT EVIDENCE</span>
+        <span
+          className={`text-xs font-bold ${RISK_COLOR[doc.regulatory_risk] ?? "text-gray-400"}`}
+        >
           {doc.regulatory_risk} RISK
         </span>
       </div>
 
       <div className="text-sm font-semibold">{doc.vehicle_name}</div>
-      <div className="text-xs text-gray-400">{doc.cargo_type?.replace(/_/g, " ")}</div>
-
-      <div className="text-xs text-gray-300">
-        Cause: <span className="text-white">{doc.cause?.replace(/_/g, " ")}</span>
+      <div className="text-xs text-gray-400">
+        {doc.incident_type?.replace(/_/g, " ") ?? doc.cargo_type?.replace(/_/g, " ")}
       </div>
+      <div className="text-xs text-gray-300">
+        Suspected cause:{" "}
+        <span className="text-white">{doc.cause?.replace(/_/g, " ")}</span>
+      </div>
+      {doc.simulated && (
+        <div className="text-xs text-blue-300">Synthetic demo · not certified compliance</div>
+      )}
 
       <button
         onClick={() => setExpanded((e) => !e)}
         className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
       >
-        {expanded ? "▲ Hide details" : "▼ Show evidence"}
+        {expanded ? "▼ Hide details" : "▶ Show evidence"}
       </button>
 
       {expanded && (
         <div className="text-xs text-gray-400 space-y-0.5 font-mono bg-gray-950/50 p-2 rounded">
           <div>ID: {doc.evidence_id}</div>
-          <div>Start: {new Date(doc.breach_start).toLocaleTimeString()}</div>
-          <div>End:   {new Date(doc.breach_end).toLocaleTimeString()}</div>
-          <div>Peak:  {doc.peak_temperature?.toFixed(1)}°C (setpoint {doc.setpoint_celsius}°C)</div>
+          <div>Start: {new Date(doc.breach_start).toLocaleString()}</div>
+          <div>End: {new Date(doc.breach_end).toLocaleString()}</div>
+          <div>
+            Peak: {doc.peak_temperature?.toFixed(1) ?? "—"}°C (setpoint{" "}
+            {doc.setpoint_celsius}°C)
+          </div>
+          {doc.min_temperature != null && (
+            <div>Min: {doc.min_temperature.toFixed(1)}°C</div>
+          )}
+          {doc.max_temperature != null && (
+            <div>Max: {doc.max_temperature.toFixed(1)}°C</div>
+          )}
         </div>
       )}
     </div>
@@ -250,23 +395,29 @@ function HistoryCard({ item }: { item: HistoryItem }) {
 
 interface AlertFeedProps {
   vehicles: Vehicle[];
+  incidents: Incident[];
   alerts: Alert[];
   compliance: ComplianceDoc[];
   history: Record<string, TelemetrySample[]>;
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
+  canShowAllNormal?: boolean;
 }
 
 export default function AlertFeed({
   vehicles,
+  incidents,
   alerts,
   compliance,
   history,
   selectedVehicleId,
   onSelect,
+  canShowAllNormal = false,
 }: AlertFeedProps) {
   const [tab, setTab] = useState<TabKey>("fleet");
+  const [showResolved, setShowResolved] = useState(false);
   const [historyVehicleId, setHistoryVehicleId] = useState("");
+  const [now, setNow] = useState(Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastSelectedRef = useRef(selectedVehicleId);
   const prevScrollRef = useRef({
@@ -275,6 +426,11 @@ export default function AlertFeed({
     scrollHeight: 0,
     scrollTop: 0,
   });
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   // When a vehicle is chosen from the map or an alert, open its history too.
   // Changing the history picker manually does not move the map.
@@ -296,6 +452,10 @@ export default function AlertFeed({
 
   const activeAlerts = alerts.filter(
     (a) => a.severity === "active_breach" || a.severity === "predicted_breach"
+  );
+  const openIncidents = incidents.filter((i) => i.status === "open");
+  const allNormal = canShowAllNormal && vehicles.length > 0 && vehicles.every(
+    (v) => v.severity === "normal"
   );
 
   const historyItems = useMemo<HistoryItem[]>(() => {
@@ -390,13 +550,22 @@ export default function AlertFeed({
   }> = [
     { key: "fleet", label: "Fleet", count: vehicles.length },
     { key: "alerts", label: "Alerts", count: activeAlerts.length, color: "bg-red-600" },
+    {
+      key: "incidents",
+      label: "Incidents",
+      count: openIncidents.length,
+      color: "bg-orange-700",
+    },
     { key: "history", label: "History" },
-    { key: "compliance", label: "Docs", count: compliance.length, color: "bg-purple-700" },
+    { key: "docs", label: "Docs", count: compliance.length, color: "bg-purple-700" },
   ];
 
   const historyVehicle = vehicles.find(
     (v) => v.vehicle_id === historyVehicleId
   );
+  const visibleIncidents = incidents
+    .filter((i) => (showResolved ? i.status === "resolved" : i.status === "open"))
+    .sort((a, b) => timestampValue(b.last_event_time) - timestampValue(a.last_event_time));
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -405,10 +574,10 @@ export default function AlertFeed({
           <button
             key={item.key}
             onClick={() => setTab(item.key)}
-            className={`relative flex min-w-0 flex-1 flex-col items-center justify-center py-2 text-[11px] font-semibold transition-colors ${
+            className={`relative flex min-w-0 flex-1 flex-col items-center justify-center py-2 text-[10px] font-semibold transition-colors ${
               tab === item.key ? "text-white" : "text-gray-500 hover:text-gray-300"
             }`}
-            title={item.key === "compliance" ? "Compliance documents" : item.label}
+            title={item.key === "docs" ? "Incident evidence" : item.label}
           >
             <span className="w-full truncate text-center">{item.label}</span>
             <span className="mt-0.5 flex h-4 items-center justify-center">
@@ -436,6 +605,11 @@ export default function AlertFeed({
       >
         {tab === "fleet" && (
           <>
+            {allNormal && (
+              <div className="rounded-md border border-green-800 bg-green-900/20 p-2 text-center text-[11px] text-green-300">
+                All vehicles normal
+              </div>
+            )}
             {vehicles.length === 0 && (
               <p className="py-8 text-center text-xs text-gray-500">
                 Waiting for vehicles…
@@ -463,6 +637,38 @@ export default function AlertFeed({
             )}
             {alerts.map((a, i) => (
               <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} />
+            ))}
+          </>
+        )}
+
+        {tab === "incidents" && (
+          <>
+            <div className="flex gap-2 p-1 text-[11px]">
+              <button
+                onClick={() => setShowResolved(false)}
+                className={showResolved ? "text-gray-400" : "text-blue-300"}
+              >
+                Open
+              </button>
+              <button
+                onClick={() => setShowResolved(true)}
+                className={showResolved ? "text-blue-300" : "text-gray-400"}
+              >
+                Resolved history
+              </button>
+            </div>
+            {visibleIncidents.length === 0 && (
+              <p className="text-gray-400 text-xs text-center py-8">
+                No {showResolved ? "resolved" : "open"} incidents
+              </p>
+            )}
+            {visibleIncidents.map((incident) => (
+              <IncidentCard
+                key={incident.incident_id}
+                incident={incident}
+                now={now}
+                onSelect={onSelect}
+              />
             ))}
           </>
         )}
@@ -513,11 +719,11 @@ export default function AlertFeed({
           </>
         )}
 
-        {tab === "compliance" && (
+        {tab === "docs" && (
           <>
             {compliance.length === 0 && (
               <p className="text-gray-500 text-xs text-center py-8">
-                Compliance documents appear here when a breach resolves
+                Evidence appears after an actual excursion resolves
               </p>
             )}
             {compliance.map((c, i) => (
