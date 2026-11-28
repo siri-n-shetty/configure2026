@@ -1,0 +1,25 @@
+# Installed dependencies and virtual environments
+node_modules/
+.venv/
+venv/
+
+# Local configuration and secrets; keep safe example templates
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Generated Python files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Frontend build output
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local logs
+*.log

@@ -6,12 +6,12 @@ In your Condense workspace, create these six topics (all prefixed `git-configure
 
 | Topic | Partitions | Retention | Purpose |
 |---|---|---|---|
-| `git-configure_cold-chain.temperature` | 3 | 1h | Raw temp readings (simulator → Condense) |
-| `git-configure_cold-chain.doors` | 3 | 1h | Door open/close events |
-| `git-configure_cold-chain.gps` | 3 | 1h | GPS pings |
-| `git-configure_cold-chain.telemetry` | 3 | 6h | Enriched telemetry (Condense → dashboard) |
-| `git-configure_cold-chain.alerts` | 3 | 24h | Alert events (Condense → dashboard) |
-| `git-configure_cold-chain.compliance` | 3 | 7d | Compliance evidence (long retention) |
+| `git-configure_cold-chain.temperature` | 2 | 1h | Raw temp readings (simulator → Condense) |
+| `git-configure_cold-chain.doors` | 2 | 1h | Door open/close events |
+| `git-configure_cold-chain.gps` | 2 | 1h | GPS pings |
+| `git-configure_cold-chain.telemetry` | 2 | 6h | Enriched telemetry (Condense → dashboard) |
+| `git-configure_cold-chain.alerts` | 2 | 24h | Alert events (Condense → dashboard) |
+| `git-configure_cold-chain.compliance` | 2 | 7d | Compliance evidence (long retention) |
 
 ---
 
