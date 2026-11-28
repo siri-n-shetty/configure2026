@@ -194,6 +194,7 @@ interface GlobeMapProps {
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   focusNonce?: number;
+  active?: boolean;
 }
 
 export interface GlobeMapHandle {
@@ -202,7 +203,15 @@ export interface GlobeMapHandle {
 }
 
 const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
-  { vehicles, depots = [], stops = [], selectedVehicleId, onSelect, focusNonce },
+  {
+    vehicles,
+    depots = [],
+    stops = [],
+    selectedVehicleId,
+    onSelect,
+    focusNonce,
+    active = true,
+  },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -211,6 +220,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
   const lodRef = useRef<Lod>("global");
   const vehiclesRef = useRef(vehicles);
   const onSelectRef = useRef(onSelect);
+  const activeRef = useRef(active);
 
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -283,6 +293,23 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
   }, [onSelect]);
 
   useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
+  // The hidden globe must not keep a WebGL render loop running while the 2D
+  // map is being used — that was competing for every animation frame.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.isDestroyed?.()) return;
+    viewer.useDefaultRenderLoop = active;
+    if (active) viewer.resize();
+    containerRef.current?.setAttribute(
+      "data-render-loop",
+      active ? "on" : "off"
+    );
+  }, [active, ready]);
+
+  useEffect(() => {
     let destroyed = false;
     let removeCameraListener: (() => void) | null = null;
 
@@ -315,6 +342,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
         });
 
         viewerRef.current = viewer;
+        viewer.useDefaultRenderLoop = activeRef.current;
         viewer.scene.globe.enableLighting = false;
         viewer.scene.globe.showGroundAtmosphere = true;
         viewer.scene.skyAtmosphere.show = true;
@@ -405,7 +433,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
       viewer.camera.positionCartographic.height || 2000000,
       1500000
     );
-    viewer.camera.flyTo({
+    viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(
         selected.longitude as number,
         selected.latitude as number,
@@ -416,7 +444,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
         pitch: -Math.PI / 2,
         roll: 0,
       },
-      duration: 0.8,
     });
   }, [selectedVehicleId, focusNonce, ready]);
 

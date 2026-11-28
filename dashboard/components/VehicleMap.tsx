@@ -149,8 +149,10 @@ function MapController({
     if (!selectedVehicleId) return;
     const v = vehicles.find((x) => x.vehicle_id === selectedVehicleId);
     if (validPosition(v?.latitude, v?.longitude)) {
-      map.flyTo([v!.latitude as number, v!.longitude as number], 14, {
-        duration: 0.8,
+      // Set the view instantly. An animated flyTo fights the user's own
+      // drag/zoom and is what made the page feel like it was shaking.
+      map.setView([v!.latitude as number, v!.longitude as number], 14, {
+        animate: false,
       });
     }
   }, [selectedVehicleId, focusNonce, map]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -285,7 +287,7 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
   const selectedVehicle = vehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
-  const route = selectedVehicle ? cleanPath(selectedVehicle.route, 400) : [];
+  const route = selectedVehicle ? cleanPath(selectedVehicle.route, 180) : [];
   const trail = selectedVehicle ? cleanPath(selectedVehicle.trail, 64) : [];
   const trailColor =
     SEVERITY_COLOR[selectedVehicle?.severity ?? "normal"] ??
@@ -405,6 +407,10 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
       zoom={12}
       style={{ width: "100%", height: "100%" }}
       zoomControl={true}
+      preferCanvas={true}
+      zoomAnimation={false}
+      fadeAnimation={false}
+      markerZoomAnimation={false}
     >
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'

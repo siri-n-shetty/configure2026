@@ -19,6 +19,7 @@ type MapProps = {
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   focusNonce?: number;
+  active?: boolean;
 };
 
 // Client-only loaders that forward refs so the camera can be copied between
@@ -147,7 +148,7 @@ function MetricGuide() {
         ?
       </button>
       {open && (
-        <div className="absolute right-0 top-8 z-50 w-[min(22rem,85vw)] rounded-xl border border-gray-700 bg-gray-900/95 p-4 text-xs leading-relaxed text-gray-300 shadow-2xl backdrop-blur">
+        <div className="absolute right-0 top-8 z-50 w-[min(22rem,85vw)] rounded-xl border border-gray-700 bg-gray-900/95 p-4 text-xs leading-relaxed text-gray-300 shadow-2xl">
           <div className="mb-2 text-[10px] font-bold tracking-widest text-cyan-300">
             HOW TO READ THIS
           </div>
@@ -207,7 +208,7 @@ function SelectedVehiclePanel({
           : "#22c55e";
 
   return (
-    <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl backdrop-blur">
+    <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-white">{vehicle.vehicle_name}</span>
         <button
@@ -483,6 +484,7 @@ export default function Dashboard() {
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               focusNonce={focusNonce}
+              active={view === "globe"}
             />
           </div>
           <div
@@ -502,7 +504,7 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="pointer-events-none absolute left-3 top-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[11px] backdrop-blur">
+          <div className="pointer-events-none absolute left-3 top-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[11px]">
             <div className="font-semibold tracking-wide text-gray-200">
               {view === "globe" ? "3D Globe view" : "2D view"}
             </div>
@@ -513,7 +515,7 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[10px] text-gray-400 backdrop-blur">
+          <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[10px] text-gray-400">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="flex items-center gap-1.5">
                 <span className="w-4 border-t-2 border-dashed border-sky-400" />
