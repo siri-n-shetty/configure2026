@@ -67,11 +67,13 @@ def now_iso() -> str:
 # ── Dynamic fleet and routes ─────────────────────────────────────────────────
 
 seed_value = int(SEED) if SEED and SEED.isdigit() else None
-FLEET, DEPOTS, ROUTE_SOURCE = generate_fleet(
+FLEET, ROUTE_SOURCE = generate_fleet(
     fleet_size=FLEET_SIZE,
     stops_per_vehicle=STOPS_EACH,
     seed=seed_value,
 )
+# Changes on every process start so the API can discard stale GPS trails.
+RUN_ID = str(int(time.time() * 1000))
 
 
 # ── Vehicle state machine ──────────────────────────────────────────────────────
@@ -90,7 +92,6 @@ class Vehicle:
     state: str = "normal"
     door_open: bool = False
     distance_along: float = 0.0
-    direction: int = 1
     speed_kmh: float = field(init=False)
 
     def __post_init__(self):
@@ -121,13 +122,11 @@ class Vehicle:
         if total <= 0:
             return
 
-        self.distance_along += self.direction * (self.speed_kmh / 3.6) * dt
-        if self.distance_along > total:
-            self.distance_along = total - (self.distance_along - total)
-            self.direction = -1
-        elif self.distance_along < 0:
-            self.distance_along = -self.distance_along
-            self.direction = 1
+        # The route is a closed loop, so wrapping from the last point to the
+        # first is continuous — no reversing and no GPS jump.
+        self.distance_along = (
+            self.distance_along + (self.speed_kmh / 3.6) * dt
+        ) % total
 
     def update_temp(self, dt: float):
         if self.state == "normal":
@@ -163,10 +162,9 @@ def temp_event(v: Vehicle) -> dict:
         "longitude": lon,
         "speed_kmh": round(v.speed_kmh, 1),
         "route": [[lat, lon] for lat, lon in v.road_path.points[:400]],
-        "stops": [[lat, lon, stop] for lat, lon, stop in v.stops],
-        "depots": DEPOTS,
         "route_source": ROUTE_SOURCE,
         "fleet_ids": list(FLEET.keys()),
+        "run_id": RUN_ID,
     }
 
 
@@ -234,7 +232,7 @@ def main():
     print(f"[simulator] Topics:  {T_TOPIC}, {D_TOPIC}, {G_TOPIC}")
     print(
         f"[simulator] Fleet:   {len(vehicles)} vehicles, "
-        f"{STOPS_EACH} generated stops each, routes: {ROUTE_SOURCE}"
+        f"{STOPS_EACH} internal waypoints each, routes: {ROUTE_SOURCE}"
     )
     print(
         f"[simulator] Demo:    {failure_vid} failure at t+120s | "

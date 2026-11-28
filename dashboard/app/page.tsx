@@ -523,14 +523,18 @@ export default function Dashboard() {
                 <span className="w-4 border-t-2 border-green-400" />
                 GPS trail
               </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-sky-400" />
-                stop
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-purple-400" />
-                depot
-              </span>
+              {network.stops.length > 0 && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-sky-400" />
+                  stop
+                </span>
+              )}
+              {network.depots.length > 0 && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-purple-400" />
+                  depot
+                </span>
+              )}
             </div>
             <div className="mt-1 text-gray-500">
               {view === "globe"

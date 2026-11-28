@@ -43,9 +43,7 @@ FastAPI (SSE)  →  Next.js dashboard
 
 ## Demo scenarios
 
-The simulator auto-injects these events (time from start):
-
-Vehicle identities and stop coordinates are generated at startup — nothing is baked into the source. The simulator injects these events against the generated fleet (IDs shown are the default 5-vehicle run):
+Vehicle identities and internal waypoints are generated at startup — nothing is baked into the source. The simulator injects these events against the generated fleet (IDs shown are the default 5-vehicle run):
 
 | Time | Vehicle | Event |
 |---|---|---|
@@ -56,13 +54,13 @@ Vehicle identities and stop coordinates are generated at startup — nothing is 
 
 At t+120s you should see the pipeline classify that vehicle as `warning`, then `predicted_breach` within ~90s (breach predicted 6 minutes out), and finally `active_breach` once temperature deviation ≥ 2°C. A compliance document is auto-generated when severity returns to `normal`.
 
-Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.env` to change the generated network; the dashboard follows whatever the API publishes.
+Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.env` to change the generated network; the dashboard follows whatever the API publishes. A new simulator run publishes a new run ID, so stale GPS trails are discarded instead of drawing jumps between old and new coordinates.
 
 ### Dashboard views
 
-- **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers, scheduled stops and simulated cold-storage depots (bounded to 200 markers). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
+- **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers (bounded to 200). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
 - **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle detail card. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
-- **Routes** — every vehicle gets a fresh, randomly generated stop sequence at simulator startup; OSRM turns each sequence into road geometry, with a straight fallback if the service is offline. The vehicles, stops, depots and route source are published in telemetry and read by the API — the dashboard has no hardcoded fleet. On the globe, paths are drawn at ellipsoid height so they hug the surface. To keep the map readable at fleet scale, only the selected vehicle draws paths: dashed cyan = planned road route, solid severity colour = recent GPS trail. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Stale IDs and implausible GPS points are filtered by the API.
+- **Routes** — every vehicle gets a fresh, randomly generated sequence of internal waypoints at simulator startup; OSRM turns each sequence into a closed road loop, with a straight fallback if the service is offline. Only vehicles, route geometry and route source are published to the API. No stops or depots are invented: the map renders stop/depot markers only if the API explicitly supplies them. The dashboard has no hardcoded fleet. On the globe, paths are drawn at ellipsoid height so they hug the surface. To keep the map readable at fleet scale, only the selected vehicle draws paths: dashed cyan = planned road route, solid severity colour = recent GPS trail. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Stale IDs and implausible GPS points are filtered by the API.
 
 ### Reading the metrics
 
@@ -194,7 +192,7 @@ API health: http://localhost:8000/health
 
 ## Limitations and next steps
 
-- Vehicle movements are simulated along London road geometry — a production version would ingest real GPS via MQTT or HTTP; stops and depots are synthetic demo locations
+- Vehicle movements are simulated along London road geometry — a production version would ingest real GPS via MQTT or HTTP; stop/depot markers are rendered only when the API supplies them
 - Compliance documents are written to Kafka; a production system would archive them to object storage and generate signed PDFs
 - The Condense pipeline uses generic YAML notation — adapt field names to Condense's exact DSL if it differs
 - Weather API enrichment (ambient temperature) is not yet wired — would improve root-cause accuracy for summer/winter scenarios

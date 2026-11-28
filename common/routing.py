@@ -1,9 +1,10 @@
-"""Dynamic synthetic routing helpers shared by the API and simulator.
+"""Dynamic synthetic routing helpers used by the simulator only.
 
 No vehicle IDs or stop coordinates are hardcoded here. The simulator generates
-a fresh fleet and a fresh set of stops on every run, then asks OSRM to turn
-each stop sequence into road geometry. The API only consumes what the
-simulator publishes.
+a fresh fleet and a fresh set of internal waypoints on every run, then asks
+OSRM to turn each waypoint sequence into a closed road loop. These waypoints
+are simulation inputs — they are not published as stops or depots. The API and
+dashboard only render data that actually arrives from the API.
 """
 
 import json
@@ -197,11 +198,12 @@ def generate_fleet(
     fleet_size: int,
     stops_per_vehicle: int,
     seed: Optional[int] = None,
-) -> Tuple[dict, List[dict], str]:
-    """Generate vehicles, dynamic stops, road paths and depots.
+) -> Tuple[dict, str]:
+    """Generate vehicles with internal waypoints and closed road loops.
 
     fleet_size and stops_per_vehicle come from environment variables, so no
-    vehicle ID or stop list is baked into the source.
+    vehicle ID or waypoint list is baked into the source. Nothing here is
+    published as a stop or depot — those only appear if the API supplies them.
     """
     rng = random.Random(seed)
     fleet: dict = {}
@@ -219,7 +221,9 @@ def generate_fleet(
             (lat, lon, f"Stop {index + 1}-{stop_index + 1}")
             for stop_index, (lat, lon) in enumerate(points)
         ]
-        path = build_road_path(stops)
+        # Close the loop so the vehicle can drive continuously in one
+        # direction. No teleporting at the end and no overlapping trail.
+        path = build_road_path(stops + [stops[0]])
         if path.source != "osrm":
             source = path.source
 
@@ -232,17 +236,5 @@ def generate_fleet(
             "road_path": path,
         }
 
-    depot_points = _spaced_points(rng, max(2, fleet_size // 2), all_points)
-    depots = [
-        {
-            "depot_id": f"D-{index + 1:02d}",
-            "name": f"Cold Depot {chr(65 + index)}",
-            "latitude": lat,
-            "longitude": lon,
-            "capacity_pallets": rng.randint(180, 480),
-        }
-        for index, (lat, lon) in enumerate(depot_points)
-    ]
-
-    print(f"[routing] Generated {len(fleet)} dynamic routes ({source})")
-    return fleet, depots, source
+    print(f"[routing] Generated {len(fleet)} dynamic closed routes ({source})")
+    return fleet, source

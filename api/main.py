@@ -109,6 +109,7 @@ alerts: deque = deque(maxlen=100)
 compliance_docs: deque = deque(maxlen=50)
 trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
 stops_by_vehicle: dict[str, list] = {}
+run_ids: dict[str, str] = {}
 network_state = {"depots": [], "route_source": "dynamic"}
 
 
@@ -167,16 +168,27 @@ def kafka_thread():
 
             if tag == "telemetry":
                 if data.get("temperature_celsius") is not None:
-                    trail = trails[vid]
                     lat = data.get("latitude")
                     lon = data.get("longitude")
+
+                    # A new simulator run generates new road geometry. Discard
+                    # GPS points from the previous run so the trail cannot
+                    # jump kilometres between old and new coordinates.
+                    run_id = data.get("run_id")
+                    if run_id and run_ids.get(vid) != run_id:
+                        trails[vid].clear()
+                        stops_by_vehicle.pop(vid, None)
+                        network_state["depots"] = clean_depots(data.get("depots"))
+                        run_ids[vid] = run_id
+
+                    trail = trails[vid]
                     if valid_position(lat, lon):
                         point = [round(float(lat), 6), round(float(lon), 6)]
                         if not trail or list(trail[-1]) != point:
                             trail.append(point)
 
-                    # All routing data arrives with the telemetry from the
-                    # simulator via Condense — no local route table is needed.
+                    # Everything rendered by the dashboard comes from the
+                    # telemetry payload itself — nothing is invented here.
                     route = clean_points(data.get("route"), ROUTE_LIMIT)
                     stops = clean_points(data.get("stops"), 32)
                     if stops:
@@ -187,13 +199,14 @@ def kafka_thread():
                         network_state["route_source"] = data["route_source"]
 
                     # If the simulator restarts with a different generated
-                    # fleet, drop vehicles/stops that are no longer active.
+                    # fleet, drop vehicles that are no longer active.
                     if data.get("fleet_ids"):
                         active_ids = set(data["fleet_ids"])
                         for stale in set(vehicles) - active_ids:
                             vehicles.pop(stale, None)
                             trails.pop(stale, None)
                             stops_by_vehicle.pop(stale, None)
+                            run_ids.pop(stale, None)
 
                     vehicles[vid] = {
                         "vehicle_id":            vid,
