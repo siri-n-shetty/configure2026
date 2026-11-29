@@ -12,6 +12,7 @@ import { receivedWarnings } from "../lib/received";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
+  contextReasons,
   contextSummary,
   isAttention,
   type ContextsByVehicle,
@@ -40,6 +41,11 @@ type HistoryKind = "received" | "alert" | "context";
 
 const ALL_HISTORY = "__all__";
 
+interface HistoryFact {
+  label: string;
+  value: string;
+}
+
 interface HistoryItem {
   id: string;
   kind: HistoryKind;
@@ -47,9 +53,17 @@ interface HistoryItem {
   badge: string;
   title: string;
   detail: string;
+  facts?: HistoryFact[];
+  signals?: string[];
+  source?: string;
   severity?: string;
   temperature?: number | null;
   vehicleName?: string;
+}
+
+function sentenceCase(value: string): string {
+  const text = value.trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 }
 
 function timestampValue(ts: string | null | undefined): number {
@@ -233,14 +247,14 @@ function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
         : "border-[#202832] bg-[#111820]"
     }`}>
       <div className="flex items-center justify-between gap-3 mb-2">
-        <span className={`px-2 py-1 rounded text-xs font-bold uppercase tracking-wide ${
-          item.kind === "received" 
-            ? "bg-blue-500/15 text-blue-400" 
+        <span className={`px-2 py-1 rounded text-[11px] font-semibold ${
+          item.kind === "received"
+            ? "bg-blue-500/15 text-blue-400"
             : item.kind === "alert"
               ? "bg-amber-500/15 text-amber-400"
               : "bg-purple-500/15 text-purple-400"
         }`}>
-          {item.badge}
+          {sentenceCase(item.badge)}
         </span>
         <span className="text-xs text-[#8b95a3]" title={item.timestamp ?? ""}>
           {formatTime(item.timestamp)} · {relativeTime(item.timestamp, now)}
@@ -249,7 +263,7 @@ function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm text-[#e6eaf0] font-medium">
           {item.vehicleName && <span className="text-[#8b95a3]">{item.vehicleName} · </span>}
-          {item.title}
+          {sentenceCase(item.title)}
         </span>
         {item.temperature != null && (
           <span className="shrink-0 font-mono text-base font-bold text-[#e6eaf0]">
@@ -257,7 +271,32 @@ function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
           </span>
         )}
       </div>
-      <div className="mt-2 text-xs leading-relaxed text-[#8b95a3]">{item.detail}</div>
+      {item.facts && item.facts.length > 0 ? (
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {item.facts.map((fact) => (
+            <div key={fact.label} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1.5">
+              <div className="text-[10px] text-[#8b95a3]">{fact.label}</div>
+              <div className="mt-0.5 font-mono text-xs text-[#e6eaf0]">{fact.value}</div>
+            </div>
+          ))}
+        </div>
+      ) : item.signals && item.signals.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {item.signals.map((signal) => (
+            <span key={signal} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1 text-[11px] text-[#c7ced8]">
+              {sentenceCase(signal)}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-2 text-xs leading-relaxed text-[#c7ced8]">{sentenceCase(item.detail)}</div>
+      )}
+      {item.source && (
+        <div className="mt-2 flex items-center gap-2 border-t border-[#202832] pt-2 text-[11px]">
+          <span className="text-[#8b95a3]">Source</span>
+          <span className="font-mono text-[#c7ced8]">{item.source}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -278,16 +317,20 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
     return {
       ...base,
       kind: "received",
-      badge: "RECEIVED TELEMETRY",
+      badge: "Received telemetry",
       title: "Engine temperature reading",
-      detail:
-        [
-          sample.speed_kmh != null ? `${Math.round(sample.speed_kmh)} km/h` : null,
-          sample.fuel_level_pct != null ? `fuel ${Math.round(sample.fuel_level_pct)}%` : null,
-          sample.ignition ? `ignition ${sample.ignition}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") || "Telematics persisted to the audit trail",
+      facts: [
+        sample.speed_kmh != null
+          ? { label: "Speed", value: `${Math.round(sample.speed_kmh)} km/h` }
+          : null,
+        sample.fuel_level_pct != null
+          ? { label: "Fuel", value: `${Math.round(sample.fuel_level_pct)}%` }
+          : null,
+        sample.ignition
+          ? { label: "Ignition", value: sentenceCase(sample.ignition) }
+          : null,
+      ].filter((fact): fact is HistoryFact => fact != null),
+      detail: "Telematics persisted to the audit trail",
       severity: sample.severity,
       temperature: temp,
     };
@@ -298,9 +341,10 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
     return {
       ...base,
       kind: "alert",
-      badge: "CONTEXT WARNING",
+      badge: "Context warning",
       title: CONTEXT_KIND_LABEL[alert.context_kind ?? ""] ?? "Context observation",
       detail: alert.message || "Received context observation",
+      source: alert.source_asset_id || undefined,
       severity: alert.severity,
     };
   }
@@ -312,9 +356,11 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
     return {
       ...base,
       kind: "context",
-      badge: "CONTEXT",
+      badge: "Context",
       title: CONTEXT_KIND_LABEL[context.context_kind] ?? context.context_kind,
-      detail: `${contextSummary(context)} · source ${context.source_asset_id}`,
+      detail: contextSummary(context),
+      signals: contextReasons(context.context_kind, context.metrics ?? {}),
+      source: context.source_asset_id,
       severity: isAttention(context) ? "warning" : "normal",
     };
   }
@@ -561,7 +607,7 @@ export default function AlertFeed({
           <>
             <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-1 border-b ui-hairline bg-[#0d1218] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="ui-kicker">Audit trail</span>
+                <span className="text-xs font-semibold text-[#c7ced8]">Audit trail</span>
                 <button
                   type="button"
                   disabled={!historyVehicleId || historyVehicleId === ALL_HISTORY}
