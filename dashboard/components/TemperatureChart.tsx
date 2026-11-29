@@ -159,7 +159,10 @@ export default function TemperatureChart({ history, setpoint, minAllowed, maxAll
           dataKey="actual"
           stroke="#60a5fa"
           strokeWidth={2}
-          dot={(props) => <TransitionDot {...props} />}
+          dot={(props) => {
+            const { key, ...dotProps } = props as { key?: string | number };
+            return <TransitionDot key={key} {...dotProps} />;
+          }}
           activeDot={{ r: 4, fill: "#60a5fa" }}
           connectNulls={false}
           isAnimationActive={false}

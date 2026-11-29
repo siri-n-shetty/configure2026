@@ -6,6 +6,11 @@ import sqlite3
 from datetime import datetime, timezone
 from threading import RLock
 
+try:
+    from condense.context import CONTEXT_SOURCE
+except ImportError:  # standalone storage tests
+    CONTEXT_SOURCE = "coldchain-context-v7"
+
 
 def timestamp_seconds(value):
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -27,6 +32,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS incidents (id TEXT PRIMARY KEY, ts REAL, payload TEXT);
             CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, ts REAL, payload TEXT);
             CREATE TABLE IF NOT EXISTS compliance (id TEXT PRIMARY KEY, ts REAL, payload TEXT);
+            CREATE TABLE IF NOT EXISTS context (id TEXT PRIMARY KEY, ts REAL, payload TEXT);
             CREATE TABLE IF NOT EXISTS history (vehicle_id TEXT, ts REAL, payload TEXT, PRIMARY KEY(vehicle_id,ts));
         """)
         self.db.commit()
@@ -42,11 +48,49 @@ class Store:
         self.db.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?,?)", (identity, ts, json.dumps(payload)))
         return True
 
+    def _contexts_for(self, vehicle_id):
+        rows = self.db.execute(
+            "SELECT payload FROM context WHERE id LIKE ? ORDER BY ts DESC",
+            (f"{vehicle_id}|%",),
+        )
+        contexts = {}
+        for (raw,) in rows:
+            data = json.loads(raw)
+            contexts[data["context_kind"]] = data["context"]
+        return contexts
+
+    def _ingest_context(self, data, received_at):
+        """Persist a v7 context event without treating it as a temperature alert."""
+        vehicle_id = data.get("vehicle_id")
+        kind = data.get("context_kind")
+        if not vehicle_id or not kind:
+            raise ValueError("Missing context vehicle id or kind")
+        ts = timestamp_seconds(data["timestamp"])
+        identity = f"{vehicle_id}|{kind}"
+        with self.lock, self.db:
+            fresh = self._upsert("context", identity, ts, data)
+            row = self.db.execute(
+                "SELECT ts,payload FROM vehicles WHERE id=?", (vehicle_id,)
+            ).fetchone()
+            if row:
+                vehicle = json.loads(row[1])
+                contexts = self._contexts_for(vehicle_id)
+                if contexts != vehicle.get("contexts"):
+                    vehicle["contexts"] = contexts
+                    # Do not change ts: cargo freshness must come from telemetry.
+                    self.db.execute(
+                        "UPDATE vehicles SET payload=? WHERE id=?",
+                        (json.dumps(vehicle), vehicle_id),
+                    )
+        return [{"type": "context", "data": data}] if fresh else []
+
     def ingest(self, kind, data, received_at=None):
         """Return canonical SSE events only for newly persisted records."""
         if not isinstance(data, dict):
             raise ValueError("Expected JSON object")
         received_at = received_at or datetime.now(timezone.utc).isoformat()
+        if kind == "context":
+            return self._ingest_context(data, received_at)
         events = []
         with self.lock, self.db:
             if kind == "telemetry":
@@ -63,6 +107,7 @@ class Store:
                 if ts > timestamp_seconds(received_at) + 5:
                     raise ValueError("Future telemetry timestamp")
                 vehicle = {**data, "last_updated": timestamp, "received_at": received_at}
+                vehicle["contexts"] = self._contexts_for(vid)
                 # Old payloads may still exist in Kafka. Don't endorse unsupported
                 # causal labels, trends, or assumed sensor states from old processors.
                 if data.get("rule_version") != "coldchain-v2":
@@ -91,6 +136,8 @@ class Store:
                     if self._upsert("incidents", incident["incident_id"], its, incident):
                         events.append({"type": "incidents", "data": incident})
             elif kind in ("alerts", "compliance"):
+                if data.get("source") == CONTEXT_SOURCE and data.get("context_kind"):
+                    return self._ingest_context(data, received_at)
                 identity = data.get("alert_id" if kind == "alerts" else "evidence_id")
                 if not identity:
                     raise ValueError("Missing record ID")
@@ -182,6 +229,17 @@ class Store:
             history = {vid: readings[-limit:] for vid, readings in history.items()}
         return history
 
+    def context_state(self):
+        result = {}
+        with self.lock:
+            for (raw,) in self.db.execute("SELECT payload FROM context ORDER BY ts DESC"):
+                data = json.loads(raw)
+                result.setdefault(data["vehicle_id"], {})
+                result[data["vehicle_id"]].setdefault(
+                    data["context_kind"], data["context"]
+                )
+        return result
+
     def snapshot(self):
         history = self.temp_history()
         return {
@@ -189,6 +247,7 @@ class Store:
             "incidents": self.records("incidents"),
             "alerts": self.records("alerts", 100),
             "compliance": self.records("compliance", 100),
+            "contexts": self.context_state(),
             "temp_history": history,
             "history": history,
         }

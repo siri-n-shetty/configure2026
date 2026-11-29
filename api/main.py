@@ -21,6 +21,7 @@ from fastapi.responses import StreamingResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from api.storage import Store, timestamp_seconds
+from condense.context import CONTEXT_SOURCE
 
 load_dotenv()
 
@@ -256,7 +257,14 @@ def kafka_thread(loop, stopping):
                     payload = enrich_telemetry(payload)
 
                 received_at = datetime.now(timezone.utc).isoformat()
-                events = store.ingest(tag, payload, received_at)
+                if (
+                    tag == "alerts"
+                    and payload.get("source") == CONTEXT_SOURCE
+                    and payload.get("context_kind")
+                ):
+                    events = store.ingest("context", payload, received_at)
+                else:
+                    events = store.ingest(tag, payload, received_at)
             except (ValueError, UnicodeDecodeError, KeyError, TypeError) as exc:
                 print(f"[api] Rejected record at offset {message.offset()}: {exc}")
                 consumer.commit(message=message, asynchronous=False)
@@ -336,6 +344,11 @@ def get_alerts(limit: int = Query(100, ge=1, le=1000)):
 @app.get("/api/compliance")
 def get_compliance(limit: int = Query(100, ge=1, le=1000)):
     return store.records("compliance", limit) if store else []
+
+
+@app.get("/api/context")
+def get_context():
+    return store.context_state() if store else {}
 
 
 @app.get("/api/network")

@@ -6,6 +6,12 @@ from unittest.mock import patch
 from pathlib import Path
 
 from condense.coldchain import Engine, iso, normalize, trend
+from condense.context import (
+    CONTEXT_SOURCE,
+    DEFAULT_ACTIVE_IDS,
+    ContextRules,
+    map_vehicle_id,
+)
 from api.storage import Store
 
 BASE = 1_800_000_000
@@ -334,6 +340,136 @@ class PersistenceTests(unittest.TestCase):
                 api.runtime.update(original_runtime)
             store.close()
             engine.close()
+
+
+class ContextRulesTests(unittest.TestCase):
+    def setUp(self):
+        self.rules = ContextRules(DEFAULT_ACTIVE_IDS)
+
+    def health(self, offset=0, **overrides):
+        data = {
+            "schema_version": "1.0",
+            "event_type": "vehicle_health",
+            "asset_id": "TRUCK_001",
+            "timestamp": iso(BASE + offset),
+            "engine": {"engine_temp_c": 72, "coolant_temp_c": 66, "oil_pressure_psi": 31},
+            "electrical": {"battery_voltage": 14.2},
+            "cooling": {"coolant_level_pct": 92},
+            "diagnostic_trouble_codes": [],
+        }
+        data.update(overrides)
+        return data
+
+    def test_asset_ids_map_to_active_fleet_by_stream_index(self):
+        self.assertEqual(map_vehicle_id("TRUCK_001", DEFAULT_ACTIVE_IDS), "20101090")
+        self.assertEqual(map_vehicle_id("TRUCK_002", DEFAULT_ACTIVE_IDS), "20101091")
+        self.assertEqual(map_vehicle_id("TRUCK_031", DEFAULT_ACTIVE_IDS), "20101090")
+        self.assertEqual(map_vehicle_id("VAN_013", DEFAULT_ACTIVE_IDS), "20101092")
+
+    def test_health_warning_keeps_source_asset_and_metrics(self):
+        events = self.rules.process("vehicle-health", self.health(
+            engine_temp_c=112,
+            diagnostic_trouble_codes=["P0299"],
+        ))
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event["vehicle_id"], "20101090")
+        self.assertEqual(event["source_asset_id"], "TRUCK_001")
+        self.assertEqual(event["severity"], "warning")
+        self.assertEqual(event["source"], CONTEXT_SOURCE)
+        self.assertEqual(event["context"]["metrics"]["dtc_count"], 1)
+        self.assertIn("P0299", event["message"])
+
+    def test_normal_summaries_are_rate_limited(self):
+        first = self.rules.process("vehicle-health", self.health(0))
+        second = self.rules.process("vehicle-health", self.health(5))
+        later = self.rules.process("vehicle-health", self.health(35))
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+        self.assertEqual(len(later), 1)
+
+    def test_geofence_uses_observed_grid_not_named_zone(self):
+        initial = self.rules.process("geofence", {
+            "asset_id": "VAN_011", "timestamp": iso(BASE),
+            "latitude": 13.0, "longitude": 77.5,
+        })
+        self.assertEqual(len(initial), 1)
+        self.assertEqual(initial[0]["severity"], "normal")
+        self.assertIn("observed-", initial[0]["message"])
+
+        same = self.rules.process("geofence", {
+            "asset_id": "VAN_011", "timestamp": iso(BASE + 5),
+            "latitude": 13.0001, "longitude": 77.5001,
+        })
+        self.assertEqual(same, [])
+
+        moved = self.rules.process("geofence", {
+            "asset_id": "VAN_011", "timestamp": iso(BASE + 10),
+            "latitude": 13.05, "longitude": 77.5,
+        })
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(moved[0]["severity"], "warning")
+        self.assertEqual(moved[0]["context"]["metrics"]["transition"], "enter")
+
+    def test_logistics_drops_all_planned_route_geometry(self):
+        events = self.rules.process("logistics", {
+            "asset_id": "VAN_021", "timestamp": iso(BASE),
+            "shipment_id": "SHIP_1", "shipment": {"package_count": 4, "delivery_priority": "standard"},
+            "route": {"total_stops": 12, "planned_route_distance_km": 82.5},
+            "location": {"latitude": 13.0, "longitude": 77.5},
+        })
+        self.assertEqual(len(events), 1)
+        serialized = json.dumps(events[0])
+        self.assertNotIn("planned_route", serialized)
+        self.assertNotIn("total_stops", serialized)
+        self.assertNotIn("route_id", serialized)
+
+    def test_driver_safety_warning(self):
+        events = self.rules.process("driver-behavior", {
+            "asset_id": "TRUCK_031", "timestamp": iso(BASE),
+            "speed_kmh": 92, "longitudinal_acceleration_mps2": 0.4,
+            "seatbelt_fastened": False,
+            "driver_monitoring": {"phone_detected": True, "eyes_closed": False},
+        })
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["severity"], "warning")
+        self.assertIn("phone use", events[0]["message"])
+
+
+class ContextPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        root = str(Path(os.environ["LOCALAPPDATA"]) / "Temp" / "opencode") if os.name == "nt" else None
+        if root:
+            Path(root).mkdir(parents=True, exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=root)
+        self.path = str(Path(self.temp.name) / "context-api.sqlite3")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_context_joins_vehicle_without_marking_it_fresh(self):
+        store = Store(self.path)
+        store.ingest("telemetry", reading(0), iso(BASE + 10))
+        event = ContextRules(DEFAULT_ACTIVE_IDS).process("vehicle-health", {
+            "asset_id": "TRUCK_001", "timestamp": iso(BASE),
+            "engine": {"engine_temp_c": 72, "coolant_temp_c": 66, "oil_pressure_psi": 31},
+            "electrical": {"battery_voltage": 14.2},
+            "cooling": {"coolant_level_pct": 92},
+            "diagnostic_trouble_codes": [],
+        })[0]
+        event["vehicle_id"] = "TEST-7"
+        events = store.ingest("alerts", event, iso(BASE + 10))
+        self.assertEqual([e["type"] for e in events], ["context"])
+        vehicle = store.records("vehicles")[0]
+        self.assertEqual(vehicle["last_updated"], iso(BASE))
+        self.assertEqual(
+            vehicle["contexts"]["vehicle-health"]["source_asset_id"], "TRUCK_001"
+        )
+        self.assertEqual(
+            store.snapshot()["contexts"]["TEST-7"]["vehicle-health"]["severity"], "normal"
+        )
+        self.assertEqual(store.ingest("context", event, iso(BASE + 10)), [])
+        store.close()
 
 
 if __name__ == "__main__":

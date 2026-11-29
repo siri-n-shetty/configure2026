@@ -117,6 +117,7 @@ export interface Vehicle {
   trail?: TrailPoint[];
   last_updated: string | null;
   run_id?: string;
+  contexts?: Record<string, VehicleContext>;
 }
 
 export interface TempReading {
@@ -127,6 +128,15 @@ export interface TempReading {
   rate: number;
 }
 
+export interface VehicleContext {
+  timestamp: string;
+  context_kind: string;
+  source_asset_id: string;
+  message: string;
+  severity: string;
+  metrics: Record<string, unknown>;
+}
+
 export interface Alert {
   alert_id: string;
   vehicle_id: string;
@@ -135,12 +145,17 @@ export interface Alert {
   timestamp: string;
   severity: string;
   cause: string;
-  current_temp: number;
+  current_temp?: number | null;
   setpoint_celsius: number;
   min_allowed_celsius?: number | null;
   max_allowed_celsius?: number | null;
   predicted_breach_minutes: number | null;
   message: string;
+  source?: string;
+  context_kind?: string;
+  source_asset_id?: string;
+  correlation_method?: string;
+  metrics?: Record<string, unknown>;
 }
 
 export interface ComplianceDoc {
@@ -365,6 +380,9 @@ export default function Dashboard() {
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});
+  const [contexts, setContexts] = useState<
+    Record<string, Record<string, VehicleContext>>
+  >({});
   const [connected, setConnected] = useState(false);
   const [view, setView] = useState<"globe" | "map">("globe");
   const globeMapRef = useRef<GlobeMapHandle>(null);
@@ -392,14 +410,16 @@ export default function Dashboard() {
       fetchJson<Alert[]>("/api/alerts"),
       fetchJson<ComplianceDoc[]>("/api/compliance"),
       fetchJson<Record<string, TelemetrySample[]>>("/api/history"),
+      fetchJson<Record<string, Record<string, VehicleContext>>>("/api/context"),
     ])
-      .then(([vs, ins, as, cs, hist]) => {
+      .then(([vs, ins, as, cs, hist, ctx]) => {
         if (!active) return;
         setVehicles(vs);
         setIncidents(ins);
         setAlerts(as);
         setCompliance(cs);
         setHistory(hist);
+        setContexts(ctx);
       })
       .catch(() => {
         // SSE snapshot is still available if REST is temporarily unavailable.
@@ -427,12 +447,14 @@ export default function Dashboard() {
           compliance: ComplianceDoc[];
           history?: Record<string, TelemetrySample[]>;
           temp_history?: Record<string, TelemetrySample[]>;
+          contexts?: Record<string, Record<string, VehicleContext>>;
         };
         setVehicles(snap.vehicles ?? []);
         setIncidents(snap.incidents ?? []);
         setAlerts(snap.alerts ?? []);
         setCompliance(snap.compliance ?? []);
         setHistory(snap.history ?? snap.temp_history ?? {});
+        setContexts(snap.contexts ?? {});
         return;
       }
 
@@ -502,6 +524,29 @@ export default function Dashboard() {
       if (event.type === "alerts") {
         const a = event.data as Alert;
         setAlerts((prev) => [a, ...prev.slice(0, 99)]);
+        return;
+      }
+
+      if (event.type === "context") {
+        const record = event.data as Alert & {
+          context?: VehicleContext;
+        };
+        const context = record.context ?? {
+          timestamp: record.timestamp,
+          context_kind: record.context_kind ?? "context",
+          source_asset_id: record.source_asset_id ?? "unknown",
+          message: record.message,
+          severity: record.severity,
+          metrics: record.metrics ?? {},
+        };
+        if (!record.vehicle_id || !context.context_kind) return;
+        setContexts((prev) => ({
+          ...prev,
+          [record.vehicle_id]: {
+            ...(prev[record.vehicle_id] ?? {}),
+            [context.context_kind]: context,
+          },
+        }));
         return;
       }
 
@@ -707,6 +752,7 @@ export default function Dashboard() {
             incident: detailVehicle ?? selectedVehicle.incident ?? null,
           }}
           history={detailHistory}
+          contexts={contexts[selectedVehicleId ?? ""] ?? {}}
           onClose={() => setDetailsOpen(false)}
         />
       )}

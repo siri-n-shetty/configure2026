@@ -251,6 +251,12 @@ function AlertCard({
       <div className="text-sm font-semibold">{alert.vehicle_name}</div>
       <div className="text-xs text-gray-400">{alert.cargo_type?.replace(/_/g, " ")}</div>
 
+      {alert.context_kind && (
+        <div className="text-[10px] text-cyan-300">
+          {alert.context_kind.replace(/_/g, " ")} · {alert.source_asset_id ?? "simulated stream"}
+        </div>
+      )}
+
       <p className="text-xs text-gray-300 leading-relaxed">{alert.message}</p>
 
       {alert.predicted_breach_minutes != null && (
