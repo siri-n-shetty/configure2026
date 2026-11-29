@@ -195,10 +195,13 @@ export default function VehicleDetailPanel({ vehicle: v, history, onClose }: Pro
             value={freshness}
             valueClass="text-gray-400"
           />
-          <Row label="Door observation" value={v.door_state ?? "unknown"} valueClass="text-gray-300" />
-          <Row label="Refrigeration observation" value={v.refrigeration_state ?? "unknown"} valueClass="text-gray-300" />
+          {(v.door_state === "open" || v.door_state === "closed") && (
+            <Row label="Door observation" value={v.door_state} valueClass="text-gray-300" />
+          )}
+          {v.refrigeration_state && v.refrigeration_state !== "unknown" && (
+            <Row label="Refrigeration observation" value={v.refrigeration_state} valueClass="text-gray-300" />
+          )}
           <Row label="Temperature source" value={v.temperature_source?.replace(/_/g, " ") ?? "Unverified"} valueClass="text-blue-300" />
-          {v.simulated && <p className="text-xs text-blue-300 py-2">Synthetic demo measurements and configured demo bounds. Not validated cargo or regulatory evidence.</p>}
         </div>
 
         {/* ── Chart ───────────────────────────────────────────────────── */}
