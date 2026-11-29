@@ -19,6 +19,7 @@ import {
 } from "../lib/context";
 import {
   buildVehicleNumbers,
+  formatObservedCell,
   vehicleNameLabel,
   type VehicleNumbers,
 } from "../lib/vehicle";
@@ -28,12 +29,6 @@ const SEVERITY_COLOR: Record<string, string> = {
   normal: "#22c55e",
   warning: "#f59e0b",
   unknown: "#6b7280",
-};
-
-const SEVERITY_BG: Record<string, string> = {
-  normal: "bg-green-500/10 border-green-500/30 hover:border-green-500/50",
-  warning: "bg-amber-500/15 border-amber-500/40 hover:border-amber-500/60",
-  unknown: "bg-gray-500/10 border-gray-500/30 hover:border-gray-500/50",
 };
 
 const SEV_LABEL: Record<string, string> = {
@@ -174,6 +169,53 @@ function FleetRow({
   );
 }
 
+function observationParts(
+  message: string | null | undefined,
+  sourceAssetId?: string | null,
+): string[] {
+  return cleanHistoryMessage(message, sourceAssetId)
+    .split(/\s*·\s*/)
+    .map((part) => sentenceCase(part))
+    .filter(Boolean);
+}
+
+function alertFacts(metrics: Record<string, unknown> | undefined): HistoryFact[] {
+  if (!metrics) return [];
+  const facts: HistoryFact[] = [];
+  const number = (key: string): number | null =>
+    typeof metrics[key] === "number" && Number.isFinite(metrics[key])
+      ? (metrics[key] as number)
+      : null;
+
+  const speed = number("speed_kmh");
+  const engine = number("engine_temp_c");
+  const coolant = number("coolant_temp_c");
+  const oil = number("oil_pressure_psi");
+  const battery = number("battery_voltage");
+  const dtc = number("dtc_count");
+
+  if (speed != null) facts.push({ label: "Speed", value: `${speed.toFixed(0)} km/h` });
+  if (engine != null) facts.push({ label: "Engine temperature", value: `${engine.toFixed(1)}°C` });
+  if (coolant != null) facts.push({ label: "Coolant temperature", value: `${coolant.toFixed(1)}°C` });
+  if (oil != null) facts.push({ label: "Oil pressure", value: `${oil.toFixed(0)} psi` });
+  if (battery != null) facts.push({ label: "Battery", value: `${battery.toFixed(1)} V` });
+  if (dtc != null && dtc > 0) facts.push({ label: "Diagnostic codes", value: String(dtc) });
+  if (metrics.phone_detected === true) facts.push({ label: "Phone", value: "Detected" });
+  if (metrics.eyes_closed === true) facts.push({ label: "Eyes", value: "Closed" });
+  if (metrics.seatbelt_fastened === false) facts.push({ label: "Seatbelt", value: "Not detected" });
+
+  const zoneId = typeof metrics.zone_id === "string" ? metrics.zone_id : null;
+  if (zoneId) {
+    const zone = formatObservedCell(zoneId).label;
+    facts.push({
+      label: "Observed zone",
+      value: metrics.transition === "enter" ? `Entered ${zone}` : zone,
+    });
+  }
+
+  return facts;
+}
+
 function AlertCard({
   alert,
   vehicleNumber,
@@ -185,69 +227,80 @@ function AlertCard({
   onSelect?: (vehicleId: string) => void;
   now: number;
 }) {
-  const color = SEVERITY_COLOR[alert.severity] ?? "#6b7280";
-  const bg = SEVERITY_BG[alert.severity] ?? "bg-gray-500/10 border-gray-500/30";
   const isWarning = alert.severity === "warning";
-
-  // Extract key metrics from the alert
-  const metrics = alert.metrics as Record<string, unknown> | undefined;
-  const metricItems: string[] = [];
-  if (metrics) {
-    if (typeof metrics.speed_kmh === "number") metricItems.push(`Speed: ${metrics.speed_kmh.toFixed(0)} km/h`);
-    if (typeof metrics.engine_temp_c === "number") metricItems.push(`Engine: ${metrics.engine_temp_c.toFixed(1)}°C`);
-    if (typeof metrics.coolant_temp_c === "number") metricItems.push(`Coolant: ${metrics.coolant_temp_c.toFixed(1)}°C`);
-    if (metrics.phone_detected === true) metricItems.push("Phone detected");
-    if (metrics.seatbelt_fastened === false) metricItems.push("Seatbelt unfastened");
-    if (metrics.eyes_closed === true) metricItems.push("Eyes closed");
-    if (typeof metrics.zone_id === "string" && metrics.transition === "enter") metricItems.push(`Entered zone`);
-  }
+  const vehicleLabel = vehicleNumber
+    ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber })
+    : alert.vehicle_name;
+  const contextLabel = alert.context_kind
+    ? CONTEXT_KIND_LABEL[alert.context_kind] ?? sentenceCase(alert.context_kind.replace(/_/g, " "))
+    : "Context observation";
+  const observations = observationParts(alert.message, alert.source_asset_id);
+  const facts = alertFacts(alert.metrics);
+  const source = alert.source_asset_id || undefined;
 
   return (
     <button
       type="button"
       onClick={() => onSelect?.(alert.vehicle_id)}
-      className={`w-full rounded-lg border ${bg} p-4 text-left transition-colors mb-3`}
-      title={`Select ${vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name} · received ID ${alert.vehicle_id}`}
+      className={`w-full rounded-lg border p-3 mb-2 text-left transition-colors ${
+        isWarning
+          ? "border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10"
+          : "border-[#202832] bg-[#111820] hover:bg-[#151d26]"
+      }`}
+      title={`Select ${vehicleLabel} · received ID ${alert.vehicle_id}`}
     >
-      {/* Header row */}
       <div className="flex items-center justify-between gap-3 mb-2">
-        <div className="flex items-center gap-2">
-          <span
-            className="h-2 w-2 rounded-full"
-            style={{ background: color }}
-          />
-          <span className="text-sm font-semibold text-[#e6eaf0]">
-            {vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name}
-          </span>
-        </div>
-        <span className="text-xs text-[#6b7280]">
-          {relativeTime(alert.timestamp, now)}
+        <span className="px-2 py-1 rounded text-[11px] font-semibold bg-amber-500/15 text-amber-400">
+          {isWarning ? "Live warning" : sentenceCase(alert.severity || "Observation")}
+        </span>
+        <span className="text-xs text-[#8b95a3]" title={alert.timestamp ?? ""}>
+          {formatTime(alert.timestamp)} · {relativeTime(alert.timestamp, now)}
         </span>
       </div>
 
-      {/* Context type */}
-      {alert.context_kind && (
-        <div className="mb-2">
-          <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
-            {CONTEXT_KIND_LABEL[alert.context_kind] ?? alert.context_kind.replace(/_/g, " ")}
-          </span>
-        </div>
-      )}
-
-      {/* Why attention - the main message */}
-      <div className="bg-amber-500/10 rounded-lg p-3 mb-2">
-        <div className="text-xs text-amber-400 font-semibold mb-1">Why attention:</div>
-        <p className="text-sm text-[#e6eaf0]">{alert.message}</p>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm text-[#e6eaf0] font-medium">
+          <span className="text-[#8b95a3]">{vehicleLabel} · </span>
+          {contextLabel}
+        </span>
       </div>
 
-      {/* Key metrics */}
-      {metricItems.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {metricItems.map((item, i) => (
-            <span key={i} className="px-2 py-1 rounded bg-[#111820] text-xs text-[#c7ced8]">
-              {item}
-            </span>
-          ))}
+      <div className="mt-2">
+        <div className="mb-1 text-[10px] font-semibold text-[#8b95a3]">Observation</div>
+        {observations.length > 0 ? (
+          observations.length === 1 ? (
+            <div className="text-xs leading-relaxed text-[#c7ced8]">{observations[0]}</div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {observations.map((part, index) => (
+                <span
+                  key={`${index}-${part}`}
+                  className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1 text-[11px] text-[#c7ced8]"
+                >
+                  {part}
+                </span>
+              ))}
+            </div>
+          )
+        ) : (
+          <div className="text-xs leading-relaxed text-[#c7ced8]">Received warning observation</div>
+        )}
+        {facts.length > 0 && (
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
+            {facts.map((fact) => (
+              <div key={fact.label} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1.5">
+                <div className="text-[10px] text-[#8b95a3]">{fact.label}</div>
+                <div className="mt-0.5 font-mono text-xs text-[#e6eaf0]">{fact.value}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {source && (
+        <div className="mt-2 flex items-center gap-2 border-t border-[#202832] pt-2 text-[11px]">
+          <span className="text-[#8b95a3]">Source:</span>
+          <span className="font-mono text-[#c7ced8]">{source}</span>
         </div>
       )}
     </button>
@@ -585,8 +638,8 @@ export default function AlertFeed({
 
         {tab === "alerts" && (
           <>
-            <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-4 py-3 mb-4">
-              <p className="text-sm text-blue-300">
+            <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-3 py-2 mb-3">
+              <p className="text-xs leading-relaxed text-blue-300/90">
                 <span className="font-semibold">Live Alerts</span> — Warnings from received datastream fields.
                 Nominal and superseded observations are in History.
               </p>
