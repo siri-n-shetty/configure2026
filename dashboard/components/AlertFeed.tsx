@@ -45,6 +45,71 @@ const RISK_COLOR: Record<string, string> = {
   UNASSESSED: "text-gray-400",
 };
 
+const COMPLIANCE_COLUMNS: Array<{
+  key: keyof ComplianceDoc;
+  label: string;
+}> = [
+  { key: "evidence_id", label: "Evidence ID" },
+  { key: "vehicle_id", label: "Vehicle ID" },
+  { key: "vehicle_name", label: "Vehicle" },
+  { key: "cargo_type", label: "Cargo" },
+  { key: "timestamp", label: "Recorded at" },
+  { key: "breach_start", label: "Excursion start" },
+  { key: "breach_end", label: "Excursion end" },
+  { key: "excursion_type", label: "Excursion type" },
+  { key: "peak_temperature", label: "Peak °C" },
+  { key: "observed_min_temperature", label: "Observed min °C" },
+  { key: "observed_max_temperature", label: "Observed max °C" },
+  { key: "min_temperature", label: "Min °C" },
+  { key: "max_temperature", label: "Max °C" },
+  { key: "setpoint_celsius", label: "Setpoint °C" },
+  { key: "cause", label: "Suspected cause" },
+  { key: "cause_confidence", label: "Cause confidence" },
+  { key: "regulatory_risk", label: "Regulatory risk" },
+  { key: "incident_type", label: "Incident type" },
+  { key: "simulated", label: "Synthetic demo" },
+];
+
+function csvCell(value: unknown): string {
+  if (value == null) return "";
+  let text = String(value);
+  // Prevent spreadsheet apps from treating API text as a formula.
+  if (
+    typeof value === "string" &&
+    /^[=+@-]/.test(text) &&
+    !Number.isFinite(Number(text))
+  ) {
+    text = `'${text}`;
+  }
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function complianceCsv(docs: ComplianceDoc[]): string {
+  const header = COMPLIANCE_COLUMNS.map((column) =>
+    csvCell(column.label)
+  ).join(",");
+  const rows = docs.map((doc) =>
+    COMPLIANCE_COLUMNS.map((column) => csvCell(doc[column.key])).join(",")
+  );
+  return [header, ...rows].join("\r\n");
+}
+
+function downloadComplianceCsv(docs: ComplianceDoc[]): void {
+  const blob = new Blob([`\uFEFF${complianceCsv(docs)}`], {
+    type: "text/csv;charset=utf-8;",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `coldchain-compliance-${new Date()
+    .toISOString()
+    .slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 type TabKey = "fleet" | "alerts" | "incidents" | "history" | "docs";
 type HistoryKind = "telemetry" | "alert" | "document";
 
@@ -721,6 +786,26 @@ export default function AlertFeed({
 
         {tab === "docs" && (
           <>
+            <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 flex items-center justify-between gap-2 border-b border-gray-800 bg-gray-900 px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold tracking-widest text-purple-300">
+                  INCIDENT EVIDENCE
+                </div>
+                <div className="mt-0.5 text-[10px] text-gray-500">
+                  {compliance.length} record
+                  {compliance.length === 1 ? "" : "s"} · synthetic demo, not
+                  certified compliance
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => downloadComplianceCsv(compliance)}
+                className="shrink-0 rounded border border-purple-800 px-1.5 py-0.5 text-[10px] text-purple-300 hover:border-purple-600 hover:text-purple-200"
+                title="Download compliance evidence as CSV"
+              >
+                Export CSV
+              </button>
+            </div>
             {compliance.length === 0 && (
               <p className="text-gray-500 text-xs text-center py-8">
                 Evidence appears after an actual excursion resolves
