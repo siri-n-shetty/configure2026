@@ -30,9 +30,9 @@ const SEVERITY_COLOR: Record<string, string> = {
 };
 
 const SEVERITY_LABEL: Record<string, string> = {
-  normal: "✓ Nominal",
-  warning: "⚠ Attention Required",
-  unknown: "○ Unknown / stale telemetry",
+  normal: "Nominal",
+  warning: "Attention required",
+  unknown: "Unknown / stale telemetry",
 };
 
 function metricText(value: unknown): string {
@@ -52,7 +52,11 @@ function tirePressureText(value: unknown): string {
   const parts = Object.entries(value)
     .map(([key, raw]) => {
       const psi = typeof raw === "number" && Number.isFinite(raw) ? raw.toFixed(0) : null;
-      return psi == null ? null : `${key.replace(/([A-Z])/g, " $1")} ${psi}`;
+      if (psi == null) return null;
+      // Convert camelCase to readable: frontLeft -> FL, rearRight -> RR
+      const abbrev = key.replace(/([A-Z])/g, " $1").trim();
+      const short = abbrev.split(" ").map(w => w[0].toUpperCase()).join("");
+      return `${short}: ${psi}`;
     })
     .filter(Boolean);
   return parts.length ? parts.join(" · ") : "—";
@@ -67,27 +71,25 @@ function telemetryAge(lastUpdated: string | null, now: number = Date.now()): str
   return `Updated ${Math.floor(diff / 60)}m ago`;
 }
 
-function Row({
+function TableRow({
   label,
   value,
-  valueClass,
   source,
   highlight,
+  mono,
 }: {
   label: string;
   value: React.ReactNode;
-  valueClass?: string;
   source?: "received" | "derived";
   highlight?: boolean;
+  mono?: boolean;
 }) {
   return (
-    <div className={`flex items-start justify-between gap-6 border-b border-[#202832] py-4 last:border-0 ${
-      highlight ? "bg-amber-500/5 -mx-4 px-4 rounded" : ""
-    }`}>
-      <span className="shrink-0 flex items-center gap-1.5 text-sm text-[#8b95a3]">
-        {label}
+    <tr className={highlight ? "bg-amber-500/5" : ""}>
+      <td className="py-2.5 pr-4 text-sm text-[#8b95a3] whitespace-nowrap">{label}</td>
+      <td className="py-2.5 px-3">
         {source && (
-          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
             source === "received"
               ? "bg-blue-500/15 text-blue-400"
               : "bg-purple-500/15 text-purple-400"
@@ -95,9 +97,11 @@ function Row({
             {source}
           </span>
         )}
-      </span>
-      <span className={`text-right text-sm font-medium text-[#e6eaf0] max-w-[55%] leading-relaxed ${valueClass ?? ""}`}>{value}</span>
-    </div>
+      </td>
+      <td className={`py-2.5 pl-4 text-sm text-right text-[#e6eaf0] ${mono ? "font-mono" : ""}`}>
+        {value}
+      </td>
+    </tr>
   );
 }
 
@@ -181,7 +185,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           <div className="border-b border-amber-500/30 bg-amber-500/5 px-6 py-4">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div className="text-sm font-bold text-amber-400 uppercase tracking-wide">
-                ⚠ Why This Conclusion?
+                Why this conclusion?
               </div>
               <div className="px-2 py-1 rounded bg-amber-500/20 text-amber-400 text-xs font-bold">
                 {decision.level} · {decision.reasons.length} observations
@@ -218,103 +222,115 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           </div>
         )}
 
-        {/* ── Stats - Better organized ───────────────────────────────── */}
-        <div className="px-6 pt-5 pb-2">
-          <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-3">
-            Vehicle Telemetry
+        {/* ── Stats - Table layout ───────────────────────────────── */}
+        <div className="px-6 pt-5 pb-4">
+          <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-4">
+            Vehicle telemetry
           </h3>
           
-          {/* Primary metrics - highlighted */}
-          <div className="grid grid-cols-2 gap-4 mb-4">
+          {/* Primary metrics - highlighted cards */}
+          <div className="grid grid-cols-2 gap-4 mb-5">
             <div className={`rounded-xl p-4 border ${
               (engineTemp ?? 0) > 100 
                 ? "bg-amber-500/10 border-amber-500/30" 
                 : "bg-[#111820] border-[#202832]"
             }`}>
-              <div className="text-xs text-[#8b95a3] mb-1">Engine Temperature</div>
+              <div className="text-xs text-[#8b95a3] mb-1">Engine temperature</div>
               <div className={`text-2xl font-bold font-mono ${
                 (engineTemp ?? 0) > 100 ? "text-amber-400" : "text-[#e6eaf0]"
               }`}>
                 {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
               </div>
-              <div className="text-[10px] text-blue-400 mt-1">RECEIVED</div>
+              <div className="text-[10px] text-blue-400 mt-1">Received</div>
             </div>
             <div className="rounded-xl p-4 bg-[#111820] border border-[#202832]">
               <div className="text-xs text-[#8b95a3] mb-1">Speed</div>
               <div className="text-2xl font-bold font-mono text-[#e6eaf0]">
                 {v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
               </div>
-              <div className="text-[10px] text-blue-400 mt-1">RECEIVED</div>
+              <div className="text-[10px] text-blue-400 mt-1">Received</div>
             </div>
           </div>
 
-          {/* Secondary metrics */}
-          <Row
-            label="Coolant temperature"
-            source="received"
-            value={typeof coolantTemp === "number" ? `${coolantTemp.toFixed(1)}°C` : "—"}
-            valueClass="font-mono"
-          />
-          <Row
-            label="Fuel level"
-            source="received"
-            value={v.fuel_level_pct != null ? `${v.fuel_level_pct.toFixed(0)}%` : "—"}
-            valueClass="font-mono"
-          />
-          <Row
-            label="Ignition"
-            source="received"
-            value={v.ignition ?? "—"}
-            valueClass="capitalize"
-          />
-          <Row
-            label="Engine RPM"
-            source="received"
-            value={typeof v.rpm === "number" ? v.rpm.toFixed(0) : "—"}
-            valueClass="font-mono"
-          />
-          <Row
-            label="Tire pressure"
-            source="received"
-            value={tirePressureText(v.tire_pressure_psi)}
-          />
-          <Row
-            label="Observed GPS"
-            source="received"
-            value={
-              v.latitude != null && v.longitude != null
-                ? `${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}`
-                : "—"
-            }
-            valueClass="font-mono"
-          />
-          <Row
-            label="Attention reason"
-            source="derived"
-            value={v.cause || "No received rule crossed"}
-            highlight={!!v.cause}
-          />
-          <Row
-            label="Telemetry freshness"
-            source="derived"
-            value={freshness}
-          />
-          <Row
-            label="Data source"
-            source="received"
-            value={v.source === "received_telematics" ? "Received telematics" : "Unknown"}
-          />
-        </div>
+          {/* Data table */}
+          <div className="rounded-xl border border-[#202832] overflow-hidden">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-[#111820] border-b border-[#202832]">
+                  <th className="py-2.5 px-4 text-left text-xs font-semibold text-[#6b7280] uppercase tracking-wide">Metric</th>
+                  <th className="py-2.5 px-3 text-left text-xs font-semibold text-[#6b7280] uppercase tracking-wide w-20">Source</th>
+                  <th className="py-2.5 px-4 text-right text-xs font-semibold text-[#6b7280] uppercase tracking-wide">Value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#202832]">
+                <TableRow
+                  label="Coolant temperature"
+                  source="received"
+                  value={typeof coolantTemp === "number" ? `${coolantTemp.toFixed(1)}°C` : "—"}
+                  mono
+                />
+                <TableRow
+                  label="Fuel level"
+                  source="received"
+                  value={v.fuel_level_pct != null ? `${v.fuel_level_pct.toFixed(0)}%` : "—"}
+                  mono
+                />
+                <TableRow
+                  label="Ignition"
+                  source="received"
+                  value={v.ignition ? v.ignition.charAt(0).toUpperCase() + v.ignition.slice(1) : "—"}
+                />
+                <TableRow
+                  label="Engine RPM"
+                  source="received"
+                  value={typeof v.rpm === "number" ? v.rpm.toLocaleString() : "—"}
+                  mono
+                />
+                <TableRow
+                  label="Tire pressure (PSI)"
+                  source="received"
+                  value={tirePressureText(v.tire_pressure_psi)}
+                  mono
+                />
+                <TableRow
+                  label="GPS coordinates"
+                  source="received"
+                  value={
+                    v.latitude != null && v.longitude != null
+                      ? `${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}`
+                      : "—"
+                  }
+                  mono
+                />
+                <TableRow
+                  label="Attention reason"
+                  source="derived"
+                  value={v.cause || "None"}
+                  highlight={!!v.cause}
+                />
+                <TableRow
+                  label="Last updated"
+                  source="derived"
+                  value={freshness}
+                />
+                <TableRow
+                  label="Data source"
+                  source="received"
+                  value={v.source === "received_telematics" ? "Received telematics" : "Unknown"}
+                />
+              </tbody>
+            </table>
+          </div>
 
-        <div className="px-6 pb-4">
-          <div className="flex items-center gap-4 text-xs text-[#6b7280]">
+          {/* Legend */}
+          <div className="flex items-center gap-6 mt-4 text-xs text-[#6b7280]">
             <span className="flex items-center gap-1.5">
-              <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 text-[9px] font-bold">RECEIVED</span>
-              = field present in datastream
+              <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 text-[9px] font-bold">Received</span>
+              Field from datastream
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-400 text-[9px] font-bold">DERIVED</span>
-              = rule evaluated on received fields
+              <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-400 text-[9px] font-bold">Derived</span>
+              Computed from received data
             </span>
           </div>
         </div>
@@ -323,7 +339,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).length > 0 && (
           <div className="px-6 pb-4">
             <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-3">
-              Context Streams
+              Context streams
             </h3>
             <details className="mb-4 rounded-lg bg-blue-500/5 border border-blue-500/20 px-4 py-3">
               <summary className="cursor-pointer text-sm text-blue-400 font-medium hover:text-blue-300">
@@ -433,7 +449,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         <div className="px-6 pb-6">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide">
-              Engine Temperature History
+              Engine temperature history
             </h3>
             <div className="flex items-center gap-2 text-xs text-[#6b7280]">
               <span className="inline-block h-1 w-6 rounded bg-blue-400" />
