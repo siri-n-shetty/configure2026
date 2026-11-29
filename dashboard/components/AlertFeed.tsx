@@ -394,24 +394,30 @@ function IncidentCard({
             {expanded ? "Hide event timeline" : `Show event timeline (${events.length})`}
           </button>
           {expanded && (
-            <div className="border-t border-gray-700 pt-2 space-y-2">
-              {events.map((event) => (
-                <div key={event.alert_id} className="text-xs flex gap-2 items-start">
-                  <div className="text-gray-500 shrink-0 w-16">
-                    {new Date(event.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-                  </div>
-                  <span
-                    className="px-1.5 py-0.5 rounded shrink-0"
-                    style={{
-                      color: SEVERITY_COLOR[event.severity] ?? "#9ca3af",
-                      background: `${SEVERITY_COLOR[event.severity] ?? "#9ca3af"}22`,
-                    }}
-                  >
-                    {SEV_LABEL[event.severity] ?? event.severity}
-                  </span>
-                  <div className="text-gray-400">{event.message}</div>
-                </div>
-              ))}
+            <div className="border-t border-gray-700 pt-2">
+              <table className="w-full text-xs border-separate" style={{ borderSpacing: "0 2px" }}>
+                <tbody>
+                  {events.map((event) => (
+                    <tr key={event.alert_id} className="align-top">
+                      <td className="text-gray-500 font-mono whitespace-nowrap pr-2 pt-0.5 w-20">
+                        {new Date(event.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                      </td>
+                      <td className="pr-2 pt-0.5 w-28 shrink-0">
+                        <span
+                          className="px-1.5 py-0.5 rounded whitespace-nowrap"
+                          style={{
+                            color: SEVERITY_COLOR[event.severity] ?? "#9ca3af",
+                            background: `${SEVERITY_COLOR[event.severity] ?? "#9ca3af"}22`,
+                          }}
+                        >
+                          {SEV_LABEL[event.severity] ?? event.severity}
+                        </span>
+                      </td>
+                      <td className="text-gray-400 leading-snug">{event.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </>
