@@ -2,20 +2,20 @@
 
 ## Problem
 
-Cold-chain operators need to notice temperature excursions while cargo is moving, not after the vehicle returns. A useful alert must distinguish a genuine sustained deviation from a brief sensor spike, avoid claiming a cause it has not observed, and keep enough evidence to explain what happened. The target user is a fleet operations dispatcher monitoring many refrigerated vehicles at once.
+Fleet operators need a readable live view of telematics and context streams without the dashboard implying facts the datastream does not contain. Many demo cold-chain systems invent cargo setpoints, door events and refrigeration states; that makes a polished UI misleading. The goal was to build a Condense-backed demo that shows only received fields, explains every warning rule, and keeps a durable audit trail while keeping Alerts strictly live.
 
 ## Solution
 
 ColdChain Intelligence is a real-time pipeline and dashboard built during the 48-hour build window.
 
-- A dedicated Python simulator generates a fresh fleet, internal waypoints and closed road loops. It publishes temperature, door and GPS events to team-prefixed Kafka topics every few seconds. Two scripted scenarios exercise a cooling failure and a door-open event.
-- A Condense Kafka application runs the shared v2 rules engine. It uses **event time**, not processing time, for trend and projections. It tracks hot and cold excursions separately, requires contiguous fresh observations before recovery, labels suspected causes as unconfirmed, and emits durable incident snapshots.
-- A FastAPI service consumes Condense output topics, filters implausible GPS points, prunes vehicles whose newest event is older than 45 seconds, persists vehicles/incidents/alerts/evidence/history in SQLite, and serves both REST and SSE. Planned routes, stops and depots are not published or invented.
-- A Next.js dashboard shows a satellite 3D globe and a 2D map with shared selection. At global zoom the globe renders count-based clusters and an affected count; only the selected vehicle draws its observed GPS trail so the view stays readable at fleet scale. The sidebar combines Fleet, Alerts, Incidents, History and Docs in one fixed-width panel.
+- Official telematics publishes vehicle ID, timestamp, engine temperature, speed, RPM, fuel, ignition, tyre pressures and GPS to a team-prefixed Kafka topic. Four Condense Data Simulators publish health, driver-behaviour, logistics and geofence streams.
+- A second Condense transform, **ColdChain Context v7**, consumes the four context streams. It joins each asset pool to the five active fleet IDs by trailing-number index, preserves the original source asset ID, and emits tagged context into the existing `alerts` topic. Vehicle-health, driver-behaviour and geofence rules emit yellow warnings on published thresholds; logistics is informational.
+- A FastAPI service consumes the raw `temperature` topic and only context-tagged `alerts`. It normalizes received fields, derives observed GPS trails, prunes vehicles after 45 seconds, and persists telemetry and context events in SQLite. Generated cargo outputs from the unchanged v6 processor are ignored.
+- A Next.js dashboard shows a satellite 3D globe and a 2D map with shared selection. The selected panel labels engine temperature correctly and exposes the received metrics and context cards. Alerts shows only fresh current warnings; History is the persistent audit trail with an All-vehicles selector. No cargo incident or compliance evidence is inferred.
 
 ## How Condense is used
 
-Condense is the streaming backbone: team-prefixed input topics carry simulated telematics, the deployed transform computes the real-time state and routes the three output topics, and the dashboard reads only those processed outputs. The local processor exists solely as a development fallback and is not run alongside the hosted application. Deployment details are in `condense/setup.md`; the deployed demo transform is `ColdChain Processor v6` (version `v6`, one replica).
+Condense hosts the Kafka backbone and the context transform. The API reads through Condense topics rather than receiving simulator data directly. `ColdChain Processor v6` remains deployed unchanged for the original temperature exercise, but its synthetic cargo values are not part of the judged dashboard path. The local processor is only a development fallback and is never run alongside the Condense application. Deployment details are in `condense/setup.md` and `condense/context_setup.md`.
 
 ## Tech stack
 
@@ -26,23 +26,24 @@ Condense is the streaming backbone: team-prefixed input topics carry simulated t
 
 ## Challenges
 
-- Event-time reasoning had to survive restarts and out-of-order Kafka records, so state and outbox records are persisted rather than reconstructed from wall-clock arrival.
-- The first globe implementation required a Cesium ion token. It was replaced with a direct `UrlTemplateImageryProvider` using ArcGIS World Imagery, with the ion credit control hidden and the required imagery credit rendered explicitly.
-- Switching between 3D and 2D initially drifted the camera height because the 2D zoom formula did not round-trip. The flat map now preserves the applied globe height until the user actually zooms.
-- Fleet-scale paths were unreadable when every vehicle drew a line, and the official feed contains no planned route or destination. Only the selected vehicle now draws a solid GPS trail from observed positions; stale breadcrumbs and stale vehicles are pruned by event time.
-- History needed to serve both a telemetry timeline and a chart. Persisted rows now carry both canonical telemetry field names and compact chart fields, with backfilling for older rows.
+- The live datastream has no cargo temperature, setpoint, door or refrigeration field. The API normalizer was changed to reject the old `engineTemp - 100` proxy and to label `engineTemp` as engine temperature everywhere.
+- Legacy SQLite state and Kafka records still contained generated cargo payloads. UI-facing endpoints now filter them and return no incidents or compliance evidence, while the audit trail retains only received telemetry and context for display.
+- Context sources use separate asset pools. The index mapping is stated explicitly in the UI, with original source IDs visible, so a slot match is never presented as physical identity.
+- Alerts had to stay live without losing audit history. Freshness and current severity are checked on every render; resolved, nominal and superseded records remain in SQLite-backed History.
+- Fleet-scale path drawing was unreadable. Only the selected vehicle draws a solid trail from observed GPS points, and implausible jumps or stale events break the trail.
+- Switching between 3D and 2D initially drifted the camera height. Both views now share centre and zoom through preserved refs.
 
 ## Limitations
 
-- Temperatures, vehicle identities and bounds are synthetic demo data. The simulator's internal waypoints are not shown as planned routes or destinations. Evidence is not validated pharmaceutical limits or certified compliance evidence.
-- Suspected causes are probabilistic labels from observed behaviour, not proven diagnoses.
-- The Condense entry point consumes temperature as the authoritative cargo stream; door and GPS records provide labelled context and are not treated as verified cargo sensors.
-- Routing uses the public OSRM demo service with a straight-line fallback; it is illustrative, not an operational routing engine.
-- SQLite is suitable for a single-replica demo. A production deployment would need a shared store and a retention policy beyond the 30-minute event-time history window.
+- Engine temperature is not a cargo sensor. No validated pharmaceutical limits or certified compliance claims are made.
+- Yellow means a received rule threshold was crossed; green means no warning rule was crossed, not that a vehicle is certified safe. `live` is freshness only.
+- The simulator's internal waypoints are not shown as planned routes or destinations.
+- SQLite is suitable for a single-replica demo. A production deployment would need a shared store and an explicit retention policy.
+- Weather enrichment and real calibrated cargo sensors are out of scope for this build.
 
 ## Next steps
 
 - Add authenticated operator workspaces and role-based access.
-- Replace SQLite with a managed store and archive incident evidence to object storage.
-- Add unit-aware sensor metadata and calibration tracking before using real cargo telemetry.
-- Add configurable geofences and escalation policies with auditable operator acknowledgements.
+- Replace SQLite with a managed store and add auditable operator acknowledgements.
+- Add configurable geofences and escalation policies.
+- Integrate validated sensor metadata before using real cargo telemetry.

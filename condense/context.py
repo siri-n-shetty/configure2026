@@ -4,10 +4,11 @@ This module is deliberately separate from coldchain.py (v6). It turns the four
 Condense Data Simulator streams into tagged context events without changing the
 temperature rules, and it never publishes planned routes, stops or depots.
 
-Correlation is a transparent synthetic index: the trailing number in each
+Asset join is a transparent index mapping: the trailing number in each
 simulator asset id is mapped onto the five active fleet ids. The original
 asset id is preserved in every event so the demo never claims the streams came
-from the same physical vehicle.
+from the same physical vehicle. No physical identity or synthetic value is
+asserted.
 """
 
 import hashlib
@@ -102,20 +103,17 @@ def _base_event(source, raw, asset_id, timestamp, seconds, vehicle_id, metrics, 
     return {
         "alert_id": event_id,
         "vehicle_id": vehicle_id,
-        "vehicle_name": f"Truck-{vehicle_id[-4:]}",
-        "cargo_type": "context",
+        "vehicle_name": vehicle_id,
         "timestamp": timestamp,
         "severity": severity,
         "cause": source,
         "current_temp": None,
-        "setpoint_celsius": 0,
+        "setpoint_celsius": None,
         "predicted_breach_minutes": None,
         "message": message,
         "source": CONTEXT_SOURCE,
         "context_kind": source,
         "source_asset_id": asset_id,
-        "correlation_method": "synthetic_stream_index",
-        "simulated": True,
         "rule_version": CONTEXT_SOURCE,
         "context": {
             "timestamp": timestamp,

@@ -94,7 +94,7 @@ Use the same Kafka secret as v6; never paste it into chat, logs or docs.
 
 Raw simulator asset ids (`TRUCK_*`, `VAN_*`) are mapped to the active fleet by
 trailing index and the original id is preserved as `source_asset_id`. The UI
-labels this as synthetic index correlation, not physical identity.
+labels this as a Condense simulator index mapping, not physical identity.
 
 ## Expected startup log
 

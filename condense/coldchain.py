@@ -65,10 +65,10 @@ def normalize(raw):
     if not vid or vid == "None":
         raise ValueError("Missing vehicle ID")
     ts = event_seconds(raw.get("timestamp", raw.get("event_time")))
-    telematics = "temperature_celsius" not in raw
-    temp = (number(raw.get("engineTemp"), "engineTemp") - 100 if telematics
-            else number(raw.get("temperature_celsius"), "temperature_celsius"))
-    setpoint = number(raw.get("setpoint_celsius", -20 if telematics else None), "setpoint_celsius")
+    if "temperature_celsius" not in raw:
+        raise ValueError("Cargo temperature is not present in the received datastream")
+    temp = number(raw.get("temperature_celsius"), "temperature_celsius")
+    setpoint = number(raw.get("setpoint_celsius", -20), "setpoint_celsius")
     lower = number(raw.get("min_allowed_celsius", setpoint - 5), "min_allowed_celsius")
     upper = number(raw.get("max_allowed_celsius", setpoint + 2), "max_allowed_celsius")
     if not lower < setpoint < upper:
@@ -94,8 +94,8 @@ def normalize(raw):
     fingerprint = hashlib.sha256(json.dumps(raw, sort_keys=True, allow_nan=False).encode()).hexdigest()[:24]
     return {
         "event_id": str(raw.get("event_id") or f"EVT-{fingerprint}"),
-        "vehicle_id": vid, "vehicle_name": raw.get("vehicle_name") or f"Truck-{vid[-4:]}",
-        "cargo_type": raw.get("cargo_type", "synthetic_pharmaceuticals"),
+        "vehicle_id": vid, "vehicle_name": raw.get("vehicle_name") or vid,
+        "cargo_type": raw.get("cargo_type", "unspecified"),
         "timestamp": iso(ts), "event_time_seconds": ts,
         "temperature_celsius": temp, "setpoint_celsius": setpoint,
         "min_allowed_celsius": lower, "max_allowed_celsius": upper,
@@ -103,9 +103,9 @@ def normalize(raw):
         "speed_kmh": raw.get("speed_kmh", raw.get("speed")),
         "door_state": door, "door_open": None if door == "unknown" else door == "open",
         "refrigeration_state": refrigeration if refrigeration else "unknown",
-        "temperature_source": "synthetic_engine_temp_mapping" if telematics else raw.get("temperature_source", "cargo_sensor"),
-        "simulated": telematics or raw.get("simulated") is True,
-        "cargo_profile_source": raw.get("cargo_profile_source", "configured_demo_bounds"),
+        "temperature_source": raw.get("temperature_source", "unverified"),
+        "simulated": raw.get("simulated") is True,
+        "cargo_profile_source": raw.get("cargo_profile_source", "unverified"),
         "rule_version": RULE_VERSION,
     }
 

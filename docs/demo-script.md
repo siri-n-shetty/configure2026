@@ -1,24 +1,24 @@
 # Demo video script (under 5 minutes)
 
-Use this as a narration/run-of-show when recording. Keep the video to about 4:30 so there is margin.
+Keep the recording to about 4:30 so there is margin.
 
 | Time | Show | Narration |
 |---|---|---|
-| 0:00–0:25 | Repo README and Condense application page | “ColdChain Intelligence is a real-time cold-chain monitor. The Condense application is the streaming backbone: it consumes simulated telematics, runs the v2 rules engine, and routes telemetry, alerts and compliance evidence.” |
-| 0:25–0:55 | Simulator terminal starting | “The simulator generates the fleet, internal waypoints and closed OSRM loops at startup. Temperature, door and GPS events are synthetic and published to our team-prefixed Kafka topics.” Show the startup lines and the first events arriving. |
-| 0:55–1:35 | Condense transform logs / topics | “Condense processes temperature in event time. It tracks hot and cold excursions separately, confirms recovery only after contiguous fresh readings, and marks suspected causes as unconfirmed.” Show output telemetry, alerts and compliance topics. |
-| 1:35–2:15 | Globe first load | “The dashboard opens on a satellite globe with count-based clusters. No camera fly-to and no operator name or briefing strip. Zoom in to reveal individual vehicles.” Show zoom and cluster-to-marker transition. |
-| 2:15–2:50 | Select a vehicle | “Selecting a vehicle draws only that vehicle’s observed GPS trail, which keeps the view readable at fleet scale. The live feed has no planned route or destination, so none is invented.” Show the selected panel and GPS-trail legend. |
-| 2:50–3:25 | Mode switch | “Switching to 2D keeps the same centre and zoom — it behaves like a theme change, not a navigation.” Switch to 2D and back. |
-| 3:25–3:55 | Context streams | “A second Condense transform v7 adds health, driver-safety, shipment and observed-zone context. The detail panel shows each stream with its original simulator asset id; correlation is synthetic and clearly labelled.” Open **Details & chart** and scroll to the context cards. |
-| 3:55–4:20 | Alert and incident | “At the scripted failure, the alert appears in the feed. Clicking it selects the vehicle and re-centres the active map. The Incidents tab shows the open incident state and timeline.” Show the predicted/active breach and detail panel chart. |
-| 4:20–4:35 | History and docs | “Alerts is live only — it clears when the vehicle recovers or goes stale. History is the audit trail: telemetry, alerts, incidents, context and evidence persist in SQLite across refreshes and restarts. The picker can show one vehicle or All vehicles. The Docs tab explains metric definitions.” |
-| 4:35–4:45 | API health and repo SHA | “The API health endpoint distinguishes connected from actually live data. The judged commit SHA is shown here.” Show `/health` and the final commit SHA. |
+| 0:00–0:25 | Repo README and Condense application page | “ColdChain Intelligence is a live fleet monitor built on Condense Kafka. The dashboard consumes raw telematics and tagged context directly from team-prefixed topics; it does not invent cargo values.” |
+| 0:25–0:55 | Simulator terminal starting | “The official simulator publishes the received vehicle fields: engine temperature, speed, RPM, fuel, ignition, tyre pressures and GPS. The Condense Data Simulators publish separate health, driver, logistics and geofence streams.” Show startup lines and first Kafka events. |
+| 0:55–1:35 | Condense v7 transform logs / topics | “A dedicated context transform v7 joins those separate asset pools to the fleet by a trailing-number index. It preserves the original source asset ID and publishes tagged context through the existing alerts topic.” Show v7 logs and the tagged alert records. |
+| 1:35–2:15 | Globe first load | “The dashboard opens on a satellite globe with count-based clusters. There is no camera fly-to and no operator name. Zoom in to reveal individual vehicles.” Show the cluster-to-marker transition. |
+| 2:15–2:50 | Select a vehicle | “Selecting a vehicle draws only its observed GPS trail. The feed has no planned route or destination, so none is drawn.” Show the selected panel with received engine, speed, fuel and ignition fields. |
+| 2:50–3:25 | Mode switch and details | “Switching to 2D keeps the same centre and zoom. Details adds RPM, tyre pressures, observed coordinates and the source label.” Switch to 2D, open **Details & chart**, then back. |
+| 3:25–3:55 | Context cards | “Health, driver-safety, shipment and observed-zone cards show the actual simulator metrics. Yellow means a received rule threshold was crossed; green means no warning rule was crossed. `live` only describes freshness.” Scroll through the context cards and the explicit asset-mapping note. |
+| 3:55–4:20 | Alert and History | “When a context warning is fresh it appears in Alerts and clears when superseded or stale. History is the durable audit trail; it keeps received telemetry and context observations in SQLite across refreshes and restarts, with an All-vehicles selector.” Show the live warning and the History tab. |
+| 4:20–4:40 | Incidents / Docs and API health | “Incidents and Docs state clearly that no cargo breach or compliance evidence is inferred from the received streams. The health endpoint distinguishes a connected pipeline from actually live data.” Show `/health`. |
+| 4:40–4:50 | Repo SHA | “The judged commit SHA is shown here.” Show the final full commit SHA. |
 
 ## What to disclose verbally
 
-- Vehicle IDs, temperatures, internal waypoints, door events and bounds are simulated demo values. The map shows observed GPS trails only, not planned routes or destinations.
-- The v7 context streams come from separate built-in simulators and are correlated to the fleet by a synthetic index; the original asset ids remain visible and no common physical identity is claimed.
-- Suspected causes are unconfirmed observations, not diagnoses.
+- Engine temperature is a received telematics field, **not** a cargo sensor. No setpoint, allowed range, door state or refrigeration state is available in the datastream.
+- The context streams come from separate Condense simulators and are joined by an index mapping; the original asset IDs remain visible and no common physical identity is claimed.
+- Yellow is a rule threshold crossed on received fields. Green is “no warning rule crossed”, not certified safety. `live` is freshness only.
 - Imagery comes from ArcGIS World Imagery and OpenStreetMap; CesiumJS is loaded from jsDelivr. No Cesium ion token is used.
-- The pipeline runs on Condense; the local processor is only a fallback for development.
+- The deployed `ColdChain Processor v6` remains unchanged; its generated cargo values are intentionally not shown in this dashboard.

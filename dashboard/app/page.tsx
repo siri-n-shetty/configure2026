@@ -10,7 +10,6 @@ import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
 import { canShowAllNormal } from "../lib/status";
-import { cargoLabel } from "../lib/labels";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
 import type { MapView } from "../lib/mapView";
@@ -66,55 +65,22 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export type TrailPoint = [number, number];
 
-export interface Incident {
-  incident_id: string;
-  vehicle_id: string;
-  vehicle_name: string;
-  cargo_type: string;
-  start_time: string;
-  last_event_time: string;
-  end_time: string | null;
-  status: "open" | "resolved";
-  severity: string;
-  excursion_type: "hot" | "cold" | "mixed" | null;
-  breach_start: string | null;
-  min_temperature: number | null;
-  max_temperature: number | null;
-  observed_min_celsius?: number | null;
-  observed_max_celsius?: number | null;
-  cause: string;
-  cause_confidence?: string;
-  setpoint_celsius?: number | null;
-  simulated?: boolean;
-  rule_version?: string;
-  events?: Alert[];
-  evidence?: ComplianceDoc | null;
-}
-
 export interface Vehicle {
   vehicle_id: string;
   vehicle_name: string;
-  cargo_type: string;
   latitude: number | null;
   longitude: number | null;
+  // Chart alias for the received engine temperature; never a cargo sensor.
   temperature_celsius: number | null;
-  setpoint_celsius: number;
-  min_allowed_celsius: number | null;
-  max_allowed_celsius: number | null;
-  deviation: number | null;
-  severity: "normal" | "warning" | "predicted_breach" | "active_breach" | "cold_breach" | "recovering" | "unknown";
+  engine_temp_c?: number | null;
+  coolant_temp_c?: number | null;
+  rpm?: number | null;
+  fuel_level_pct?: number | null;
+  tire_pressure_psi?: Record<string, unknown> | null;
+  ignition?: string | null;
+  source?: string;
+  severity: "normal" | "warning" | "unknown";
   cause: string;
-  cause_confidence?: string;
-  rate_of_change_per_min: number;
-  trend_ready?: boolean;
-  predicted_breach_minutes?: number | null;
-  door_open?: boolean | null;
-  door_state?: string;
-  refrigeration_state?: string;
-  temperature_source?: string;
-  simulated?: boolean;
-  rule_version?: string;
-  incident?: Incident | null;
   speed_kmh?: number | null;
   trail?: TrailPoint[];
   last_updated: string | null;
@@ -126,8 +92,6 @@ export interface TempReading {
   ts: number;
   temp: number;
   severity: string;
-  doorOpen: boolean | null;
-  rate: number;
 }
 
 export interface VehicleContext {
@@ -139,7 +103,7 @@ export interface VehicleContext {
   metrics: Record<string, unknown>;
 }
 
-export type AuditKind = "telemetry" | "alert" | "incident" | "context" | "compliance";
+export type AuditKind = "received" | "context" | "alert";
 
 export interface AuditEvent {
   audit_id: string;
@@ -153,62 +117,29 @@ export interface Alert {
   alert_id: string;
   vehicle_id: string;
   vehicle_name: string;
-  cargo_type: string;
   timestamp: string;
   severity: string;
-  cause: string;
+  cause?: string;
   current_temp?: number | null;
-  setpoint_celsius: number;
-  min_allowed_celsius?: number | null;
-  max_allowed_celsius?: number | null;
-  predicted_breach_minutes: number | null;
   message: string;
   source?: string;
   context_kind?: string;
   source_asset_id?: string;
-  correlation_method?: string;
   metrics?: Record<string, unknown>;
-}
-
-export interface ComplianceDoc {
-  evidence_id: string;
-  incident_id?: string;
-  vehicle_id: string;
-  vehicle_name: string;
-  cargo_type: string;
-  timestamp: string;
-  breach_start: string;
-  breach_end: string;
-  peak_temperature: number;
-  observed_min_temperature?: number | null;
-  observed_max_temperature?: number | null;
-  excursion_type?: string;
-  setpoint_celsius: number;
-  min_allowed_celsius?: number | null;
-  max_allowed_celsius?: number | null;
-  cause: string;
-  cause_confidence?: string;
-  regulatory_risk: "HIGH" | "MEDIUM" | "LOW" | "UNASSESSED";
-  incident_type?: string;
-  min_temperature?: number | null;
-  max_temperature?: number | null;
-  simulated?: boolean;
 }
 
 export interface TelemetrySample {
   vehicle_id: string;
   vehicle_name?: string;
-  cargo_type?: string;
+  source?: string;
   timestamp: string | null;
   temperature_celsius: number | null;
-  setpoint_celsius: number;
-  min_allowed_celsius?: number | null;
-  max_allowed_celsius?: number | null;
-  deviation: number | null;
+  engine_temp_c?: number | null;
+  speed_kmh?: number | null;
+  fuel_level_pct?: number | null;
+  ignition?: string | null;
   severity: string;
   cause: string;
-  rate_of_change_per_min: number;
-  speed_kmh?: number | null;
   latitude?: number | null;
   longitude?: number | null;
   run_id?: string;
@@ -218,17 +149,15 @@ function telemetrySample(v: Vehicle): TelemetrySample {
   return {
     vehicle_id: v.vehicle_id,
     vehicle_name: v.vehicle_name,
-    cargo_type: v.cargo_type,
+    source: v.source,
     timestamp: v.last_updated,
-    temperature_celsius: v.temperature_celsius,
-    setpoint_celsius: v.setpoint_celsius,
-    min_allowed_celsius: v.min_allowed_celsius,
-    max_allowed_celsius: v.max_allowed_celsius,
-    deviation: v.deviation,
+    temperature_celsius: v.engine_temp_c ?? v.temperature_celsius,
+    engine_temp_c: v.engine_temp_c,
+    speed_kmh: v.speed_kmh,
+    fuel_level_pct: v.fuel_level_pct,
+    ignition: v.ignition,
     severity: v.severity,
     cause: v.cause,
-    rate_of_change_per_min: v.rate_of_change_per_min,
-    speed_kmh: v.speed_kmh,
     latitude: v.latitude,
     longitude: v.longitude,
     run_id: v.run_id,
@@ -236,20 +165,18 @@ function telemetrySample(v: Vehicle): TelemetrySample {
 }
 
 const AUDIT_KIND_BY_EVENT: Record<string, AuditKind> = {
-  telemetry: "telemetry",
+  telemetry: "received",
   alerts: "alert",
-  incidents: "incident",
   context: "context",
-  compliance: "compliance",
 };
 
 function auditEventFrom(type: string, data: Record<string, unknown>): AuditEvent | null {
   const kind = AUDIT_KIND_BY_EVENT[type];
   const vehicleId = typeof data.vehicle_id === "string" ? data.vehicle_id : "";
-  const stamp = data.timestamp ?? data.last_updated ?? data.last_event_time;
+  const stamp = data.timestamp ?? data.last_updated;
   const timestamp = typeof stamp === "string" ? stamp : "";
   if (!kind || !vehicleId || !timestamp) return null;
-  const rawId = data.alert_id ?? data.evidence_id ?? data.incident_id;
+  const rawId = data.alert_id;
   const suffix = typeof rawId === "string" ? rawId : `${vehicleId}:${timestamp}`;
   return {
     audit_id: `${kind}:${suffix}`,
@@ -267,8 +194,6 @@ function toTempReadings(samples: TelemetrySample[]): TempReading[] {
       ts: new Date(s.timestamp as string).getTime(),
       temp: s.temperature_celsius as number,
       severity: s.severity,
-      doorOpen: null,
-      rate: s.rate_of_change_per_min || 0,
     }))
     .filter((r) => Number.isFinite(r.ts))
     .sort((a, b) => a.ts - b.ts);
@@ -293,32 +218,35 @@ function MetricGuide() {
           </div>
           <dl className="space-y-2.5">
             <div>
-              <dt className="font-semibold text-white">Setpoint</dt>
+              <dt className="font-semibold text-white">Engine temperature</dt>
               <dd>
-                Programmed cargo temperature for this demo. Event-time rules use
-                the configured lower and upper allowed bounds; these are not
-                validated pharmaceutical limits.
+                The received <code>engineTemp</code> field from the official
+                telematics stream. It is not a cargo sensor and no setpoint is
+                inferred.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">Deviation</dt>
+              <dt className="font-semibold text-white">Health attention</dt>
               <dd>
-                Current temperature relative to setpoint. Positive means too
-                warm; negative means too cold.
+                A warning is raised only when a received vehicle-health or
+                driver-behaviour metric crosses the published rule threshold.
+                Nominal means no rule was crossed, not that a fault is impossible.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">Rate of change</dt>
+              <dt className="font-semibold text-white">Context streams</dt>
               <dd>
-                Least-squares event-time trend in °C/min. Projections require
-                enough fresh samples and are not a proven failure diagnosis.
+                Vehicle health, driver safety, shipment counts and observed GPS
+                cells come from the Condense Data Simulator. No route, stop,
+                depot or cargo profile is invented.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">Evidence tab</dt>
+              <dt className="font-semibold text-white">History</dt>
               <dd>
-                Generated after a confirmed excursion resolves; records observed
-                min/max and timestamps. It is not certified compliance evidence.
+                Durable received telemetry and context observations. Generated
+                cargo-excursion records from earlier processor versions are not
+                shown as current evidence.
               </dd>
             </div>
           </dl>
@@ -330,25 +258,29 @@ function MetricGuide() {
 
 function SelectedVehiclePanel({
   vehicle,
+  contexts,
   onOpenDetails,
   onClose,
 }: {
   vehicle: Vehicle;
+  contexts: Record<string, VehicleContext>;
   onOpenDetails: () => void;
   onClose: () => void;
 }) {
   const color =
-    vehicle.severity === "active_breach"
-      ? "#ef4444"
-      : vehicle.severity === "cold_breach"
-        ? "#3b82f6"
-        : vehicle.severity === "recovering"
-          ? "#2dd4bf"
-          : vehicle.severity === "predicted_breach"
-            ? "#f97316"
-            : vehicle.severity === "warning"
-              ? "#eab308"
-              : "#22c55e";
+    vehicle.severity === "warning"
+      ? "#eab308"
+      : vehicle.severity === "unknown"
+        ? "#9ca3af"
+        : "#22c55e";
+  const stateLabel =
+    vehicle.severity === "warning"
+      ? "Attention"
+      : vehicle.severity === "unknown"
+        ? "Unknown / stale"
+        : "Nominal";
+  const engineTemp = vehicle.engine_temp_c ?? vehicle.temperature_celsius;
+  const coolantTemp = contexts["vehicle-health"]?.metrics?.coolant_temp_c;
 
   return (
     <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl">
@@ -362,46 +294,38 @@ function SelectedVehiclePanel({
           ×
         </button>
       </div>
-      <div className="mt-1 text-[11px] capitalize text-gray-500">
-        {cargoLabel(vehicle.cargo_type)}
-      </div>
+      <div className="mt-1 text-[11px] text-gray-500">Received telematics</div>
 
       <div className="mt-3 grid grid-cols-2 gap-y-2">
-        <span className="text-gray-500">Temperature</span>
+        <span className="text-gray-500">Engine</span>
         <span className="text-right font-mono font-semibold" style={{ color }}>
-          {vehicle.temperature_celsius?.toFixed(1) ?? "—"}°C
+          {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
         </span>
 
-        <span className="text-gray-500">Setpoint</span>
-        <span className="text-right font-mono">{vehicle.setpoint_celsius}°C</span>
-
-        <span className="text-gray-500">Deviation</span>
+        <span className="text-gray-500">Coolant</span>
         <span className="text-right font-mono">
-          {vehicle.deviation != null
-            ? `${vehicle.deviation >= 0 ? "+" : ""}${vehicle.deviation.toFixed(1)}°C`
-            : "—"}
+          {typeof coolantTemp === "number" ? `${coolantTemp.toFixed(1)}°C` : "—"}
         </span>
 
-        <span className="text-gray-500">Rate</span>
+        <span className="text-gray-500">Speed</span>
         <span className="text-right font-mono">
-          {vehicle.rate_of_change_per_min?.toFixed(2) ?? "0.00"} °C/min
+          {vehicle.speed_kmh != null ? `${vehicle.speed_kmh.toFixed(0)} km/h` : "—"}
         </span>
 
-        {vehicle.speed_kmh != null && (
-          <>
-            <span className="text-gray-500">Speed</span>
-            <span className="text-right font-mono">
-              {vehicle.speed_kmh.toFixed(0)} km/h
-            </span>
-          </>
-        )}
+        <span className="text-gray-500">Fuel</span>
+        <span className="text-right font-mono">
+          {vehicle.fuel_level_pct != null ? `${vehicle.fuel_level_pct.toFixed(0)}%` : "—"}
+        </span>
+
+        <span className="text-gray-500">Ignition</span>
+        <span className="text-right font-mono capitalize">{vehicle.ignition ?? "—"}</span>
       </div>
 
       <div
         className="mt-3 rounded-md px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wide"
         style={{ background: `${color}22`, color }}
       >
-        {vehicle.severity.replace(/_/g, " ")}
+        {stateLabel}
       </div>
 
       <button
@@ -417,8 +341,6 @@ function SelectedVehiclePanel({
 export default function Dashboard() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
-  const [incidents, setIncidents] = useState<Incident[]>([]);
   const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [contexts, setContexts] = useState<
@@ -447,19 +369,15 @@ export default function Dashboard() {
 
     Promise.all([
       fetchJson<Vehicle[]>("/api/vehicles"),
-      fetchJson<Incident[]>("/api/incidents"),
       fetchJson<Alert[]>("/api/alerts"),
-      fetchJson<ComplianceDoc[]>("/api/compliance"),
       fetchJson<Record<string, TelemetrySample[]>>("/api/history"),
       fetchJson<Record<string, Record<string, VehicleContext>>>("/api/context"),
       fetchJson<AuditEvent[]>("/api/audit"),
     ])
-      .then(([vs, ins, as, cs, hist, ctx, auditEvents]) => {
+      .then(([vs, as, hist, ctx, auditEvents]) => {
         if (!active) return;
         setVehicles(vs);
-        setIncidents(ins);
         setAlerts(as);
-        setCompliance(cs);
         setHistory(hist);
         setContexts(ctx);
         setAudit(auditEvents);
@@ -493,18 +411,14 @@ export default function Dashboard() {
       if (event.type === "snapshot") {
         const snap = event.data as {
           vehicles: Vehicle[];
-          incidents?: Incident[];
           alerts: Alert[];
-          compliance: ComplianceDoc[];
           history?: Record<string, TelemetrySample[]>;
           temp_history?: Record<string, TelemetrySample[]>;
           contexts?: Record<string, Record<string, VehicleContext>>;
           audit?: AuditEvent[];
         };
         setVehicles(snap.vehicles ?? []);
-        setIncidents(snap.incidents ?? []);
         setAlerts(snap.alerts ?? []);
-        setCompliance(snap.compliance ?? []);
         setHistory(snap.history ?? snap.temp_history ?? {});
         setContexts(snap.contexts ?? {});
         setAudit(snap.audit ?? []);
@@ -559,23 +473,6 @@ export default function Dashboard() {
         return;
       }
 
-      if (event.type === "incidents") {
-        const incident = event.data as Incident;
-        setIncidents((prev) => {
-          const idx = prev.findIndex(
-            (i) => i.incident_id === incident.incident_id
-          );
-          if (idx >= 0) {
-            const next = [...prev];
-            next[idx] = incident;
-            return next;
-          }
-          return [incident, ...prev];
-        });
-        appendAudit("incidents", incident as unknown as Record<string, unknown>);
-        return;
-      }
-
       if (event.type === "alerts") {
         const a = event.data as Alert;
         setAlerts((prev) => [a, ...prev.slice(0, 99)]);
@@ -607,27 +504,16 @@ export default function Dashboard() {
         return;
       }
 
-      if (event.type === "compliance") {
-        const c = event.data as ComplianceDoc;
-        setCompliance((prev) => [c, ...prev.slice(0, 49)]);
-        appendAudit("compliance", c as unknown as Record<string, unknown>);
-      }
     };
 
     return () => es.close();
   }, []);
 
-  const activeBreaches = vehicles.filter(
-    (v) => v.severity === "active_breach"
-  ).length;
-  const predictedBreaches = vehicles.filter(
-    (v) => v.severity === "predicted_breach"
+  const attentionVehicles = vehicles.filter(
+    (v) => v.severity === "warning"
   ).length;
   const selectedVehicle = vehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
-  );
-  const detailVehicle = incidents.find(
-    (i) => i.vehicle_id === selectedVehicleId && i.status === "open"
   );
   const detailHistory = toTempReadings(history[selectedVehicleId ?? ""] ?? []);
 
@@ -665,13 +551,8 @@ export default function Dashboard() {
 
         <div className="flex items-center gap-2 text-[11px] text-gray-400">
           <span>{vehicles.length} vehicles</span>
-          {activeBreaches > 0 && (
-            <span className="text-red-400">{activeBreaches} breach</span>
-          )}
-          {predictedBreaches > 0 && (
-            <span className="text-orange-400">
-              {predictedBreaches} predicted
-            </span>
+          {attentionVehicles > 0 && (
+            <span className="text-yellow-400">{attentionVehicles} attention</span>
           )}
         </div>
 
@@ -765,6 +646,7 @@ export default function Dashboard() {
           {selectedVehicle && (
             <SelectedVehiclePanel
               vehicle={selectedVehicle}
+              contexts={contexts[selectedVehicle.vehicle_id] ?? {}}
               onOpenDetails={() => setDetailsOpen(true)}
               onClose={() => {
                 setSelectedVehicleId(null);
@@ -778,9 +660,7 @@ export default function Dashboard() {
           <aside className="w-96 xl:w-[28rem] shrink-0 border-l border-gray-800 bg-gray-900">
             <AlertFeed
               vehicles={vehicles}
-              incidents={incidents}
               alerts={alerts}
-              compliance={compliance}
               contexts={contexts}
               audit={audit}
               selectedVehicleId={selectedVehicleId}
@@ -793,10 +673,7 @@ export default function Dashboard() {
 
       {detailsOpen && selectedVehicle && (
         <VehicleDetailPanel
-          vehicle={{
-            ...selectedVehicle,
-            incident: detailVehicle ?? selectedVehicle.incident ?? null,
-          }}
+          vehicle={selectedVehicle}
           history={detailHistory}
           contexts={contexts[selectedVehicleId ?? ""] ?? {}}
           onClose={() => setDetailsOpen(false)}
