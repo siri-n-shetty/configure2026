@@ -31,6 +31,7 @@ TRAIL_WINDOW_SECONDS = 900
 TRAIL_GAP_SECONDS = 120
 MAX_TRAIL_JUMP_DEGREES = 0.5
 HISTORY_LIMIT = 120
+AUDIT_LIMIT = 2000
 STALE_AFTER_SECONDS = 45
 
 # Accept both local simulator IDs (V003) and the official telematics numeric
@@ -359,6 +360,15 @@ def get_network():
 @app.get("/api/history")
 def get_history(limit: int = Query(60, ge=1, le=HISTORY_LIMIT)):
     return store.temp_history(limit=limit) if store else {}
+
+
+@app.get("/api/audit")
+def get_audit(
+    vehicle_id: str | None = Query(None),
+    limit: int = Query(500, ge=1, le=AUDIT_LIMIT),
+):
+    """Durable event trail for the History tab; separate from live Alerts."""
+    return store.audit_trail(vehicle_id=vehicle_id, limit=limit) if store else []
 
 
 @app.get("/events")

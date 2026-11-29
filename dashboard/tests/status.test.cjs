@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "../lib/status.ts"), "utf8")
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const moduleExports = {};
 new Function("exports", compiled)(moduleExports);
-const { isFresh, canShowAllNormal } = moduleExports;
+const { isFresh, isLiveAlert, canShowAllNormal } = moduleExports;
 const now = Date.now();
 const vehicle = (severity, age = 0) => ({ severity, last_updated: new Date(now - age).toISOString() });
 
@@ -23,4 +23,14 @@ test("stale, missing, future, disconnected and empty fleets never report all nor
   assert.equal(canShowAllNormal([vehicle("normal")], false, now), false);
   assert.equal(canShowAllNormal([], true, now), false);
   for (const value of [null, "invalid", new Date(now + 60_000).toISOString()]) assert.equal(isFresh(value, now), false);
+});
+test("only current fresh alerts stay in the live feed", () => {
+  const alert = (severity, age = 0) => ({ severity, timestamp: new Date(now - age).toISOString() });
+  assert.equal(isLiveAlert(alert("active_breach"), vehicle("active_breach"), now), true);
+  assert.equal(isLiveAlert(alert("active_breach"), undefined, now), false);
+  assert.equal(isLiveAlert(alert("active_breach", 46_000), vehicle("active_breach"), now), false);
+  assert.equal(isLiveAlert(alert("active_breach"), vehicle("normal"), now), false);
+  for (const severity of ["normal", "recovering", "unknown"]) {
+    assert.equal(isLiveAlert(alert(severity), vehicle(severity), now), false);
+  }
 });

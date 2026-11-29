@@ -34,8 +34,50 @@ class Store:
             CREATE TABLE IF NOT EXISTS compliance (id TEXT PRIMARY KEY, ts REAL, payload TEXT);
             CREATE TABLE IF NOT EXISTS context (id TEXT PRIMARY KEY, ts REAL, payload TEXT);
             CREATE TABLE IF NOT EXISTS history (vehicle_id TEXT, ts REAL, payload TEXT, PRIMARY KEY(vehicle_id,ts));
+            CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, vehicle_id TEXT, ts REAL, kind TEXT, payload TEXT);
+            CREATE INDEX IF NOT EXISTS audit_vehicle_ts ON audit(vehicle_id, ts);
+            CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
         """)
         self.db.commit()
+        self._backfill_audit()
+
+    def _backfill_audit(self):
+        """Seed the audit trail from state persisted before audit existed."""
+        with self.lock, self.db:
+            for vid, ts, raw in self.db.execute(
+                "SELECT vehicle_id,ts,payload FROM history"
+            ).fetchall():
+                self.db.execute(
+                    "INSERT OR IGNORE INTO audit VALUES (?,?,?,?,?)",
+                    (f"telemetry:{vid}:{int(ts * 1_000_000)}", vid, ts, "telemetry", raw),
+                )
+            for table, id_key, kind in (
+                ("incidents", "incident_id", "incident"),
+                ("alerts", "alert_id", "alert"),
+                ("compliance", "evidence_id", "compliance"),
+            ):
+                rows = self.db.execute(
+                    f"SELECT id,ts,payload FROM {table}"
+                ).fetchall()
+                for row_id, ts, raw in rows:
+                    data = json.loads(raw)
+                    identity = data.get(id_key) or row_id
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO audit VALUES (?,?,?,?,?)",
+                        (f"{table}:{identity}:{int(ts * 1_000_000)}",
+                         data.get("vehicle_id") or "", ts, kind, raw),
+                    )
+            for row_id, ts, raw in self.db.execute(
+                "SELECT id,ts,payload FROM context"
+            ).fetchall():
+                data = json.loads(raw)
+                vehicle_id = data.get("vehicle_id") or ""
+                context_kind = data.get("context_kind") or "context"
+                self.db.execute(
+                    "INSERT OR IGNORE INTO audit VALUES (?,?,?,?,?)",
+                    (f"context:{vehicle_id}|{context_kind}:{int(ts * 1_000_000)}",
+                     vehicle_id, ts, "context", raw),
+                )
 
     def close(self):
         with self.lock:
@@ -47,6 +89,17 @@ class Store:
             return False
         self.db.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?,?)", (identity, ts, json.dumps(payload)))
         return True
+
+    def _audit(self, identity, vehicle_id, ts, kind, payload):
+        """Write an idempotent, durable event to the append-only audit trail."""
+        self.db.execute(
+            "INSERT OR REPLACE INTO audit VALUES (?,?,?,?,?)",
+            (identity, vehicle_id, ts, kind, json.dumps(payload)),
+        )
+
+    @staticmethod
+    def _stamp(ts):
+        return datetime.fromtimestamp(ts, timezone.utc).isoformat().replace("+00:00", "Z")
 
     def _contexts_for(self, vehicle_id):
         rows = self.db.execute(
@@ -69,6 +122,11 @@ class Store:
         identity = f"{vehicle_id}|{kind}"
         with self.lock, self.db:
             fresh = self._upsert("context", identity, ts, data)
+            if fresh:
+                self._audit(
+                    f"context:{identity}:{int(ts * 1_000_000)}",
+                    vehicle_id, ts, "context", data,
+                )
             row = self.db.execute(
                 "SELECT ts,payload FROM vehicles WHERE id=?", (vehicle_id,)
             ).fetchone()
@@ -127,13 +185,24 @@ class Store:
                         "doorOpen": vehicle.get("door_open"),
                         "rate": vehicle.get("rate_of_change_per_min", 0),
                     }
+                    # Chart history and the audit trail are both durable now.
+                    # Chart reads apply their own display limit; pruning here
+                    # would destroy evidence that stale vehicles once reported.
                     self.db.execute("INSERT OR IGNORE INTO history VALUES (?,?,?)", (vid, ts, json.dumps(reading)))
-                    self.db.execute("DELETE FROM history WHERE vehicle_id=? AND ts<?", (vid, ts - 1800))
+                    self._audit(
+                        f"telemetry:{vid}:{int(ts * 1_000_000)}",
+                        vid, ts, "telemetry", reading,
+                    )
                     events.append({"type": "telemetry", "data": vehicle})
                 incident = vehicle.get("incident")
                 if incident:
                     its = timestamp_seconds(incident["last_event_time"])
                     if self._upsert("incidents", incident["incident_id"], its, incident):
+                        self._audit(
+                            f"incident:{incident['incident_id']}:{int(its * 1_000_000)}",
+                            incident.get("vehicle_id") or vid,
+                            its, "incident", incident,
+                        )
                         events.append({"type": "incidents", "data": incident})
             elif kind in ("alerts", "compliance"):
                 if data.get("source") == CONTEXT_SOURCE and data.get("context_kind"):
@@ -143,6 +212,13 @@ class Store:
                     raise ValueError("Missing record ID")
                 ts = timestamp_seconds(data["timestamp"])
                 if self._upsert(kind, identity, ts, data):
+                    self._audit(
+                        f"{kind}:{identity}:{int(ts * 1_000_000)}",
+                        data.get("vehicle_id"),
+                        ts,
+                        "alert" if kind == "alerts" else "compliance",
+                        data,
+                    )
                     events.append({"type": kind, "data": data})
             else:
                 raise ValueError("Unsupported output topic")
@@ -157,7 +233,7 @@ class Store:
             return [json.loads(row[0]) for row in rows]
 
     def prune_vehicles(self, cutoff_ts):
-        """Remove vehicles whose newest event is older than the freshness window."""
+        """Remove stale live records while preserving their audit history."""
         with self.lock, self.db:
             stale = [
                 row[0]
@@ -167,11 +243,10 @@ class Store:
             ]
             if not stale:
                 return []
+            # Only the live vehicle row is removed. History and audit rows are
+            # evidence and remain queryable after the vehicle leaves the feed.
             self.db.executemany(
                 "DELETE FROM vehicles WHERE id=?", ((vid,) for vid in stale)
-            )
-            self.db.executemany(
-                "DELETE FROM history WHERE vehicle_id=?", ((vid,) for vid in stale)
             )
             return stale
 
@@ -229,6 +304,30 @@ class Store:
             history = {vid: readings[-limit:] for vid, readings in history.items()}
         return history
 
+    def audit_trail(self, vehicle_id=None, limit=None):
+        """Durable, append-only event history, newest first."""
+        with self.lock:
+            if vehicle_id:
+                query = "SELECT id,vehicle_id,ts,kind,payload FROM audit WHERE vehicle_id=? ORDER BY ts DESC"
+                params = (vehicle_id,)
+            else:
+                query = "SELECT id,vehicle_id,ts,kind,payload FROM audit ORDER BY ts DESC"
+                params = ()
+            if limit:
+                query += " LIMIT ?"
+                params = (*params, limit)
+            rows = self.db.execute(query, params).fetchall()
+        return [
+            {
+                "audit_id": row[0],
+                "vehicle_id": row[1],
+                "timestamp": self._stamp(row[2]),
+                "kind": row[3],
+                "data": json.loads(row[4]),
+            }
+            for row in rows
+        ]
+
     def context_state(self):
         result = {}
         with self.lock:
@@ -250,4 +349,5 @@ class Store:
             "contexts": self.context_state(),
             "temp_history": history,
             "history": history,
+            "audit": self.audit_trail(limit=1000),
         }

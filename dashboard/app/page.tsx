@@ -138,6 +138,16 @@ export interface VehicleContext {
   metrics: Record<string, unknown>;
 }
 
+export type AuditKind = "telemetry" | "alert" | "incident" | "context" | "compliance";
+
+export interface AuditEvent {
+  audit_id: string;
+  vehicle_id: string;
+  timestamp: string;
+  kind: AuditKind;
+  data: Record<string, unknown>;
+}
+
 export interface Alert {
   alert_id: string;
   vehicle_id: string;
@@ -221,6 +231,31 @@ function telemetrySample(v: Vehicle): TelemetrySample {
     latitude: v.latitude,
     longitude: v.longitude,
     run_id: v.run_id,
+  };
+}
+
+const AUDIT_KIND_BY_EVENT: Record<string, AuditKind> = {
+  telemetry: "telemetry",
+  alerts: "alert",
+  incidents: "incident",
+  context: "context",
+  compliance: "compliance",
+};
+
+function auditEventFrom(type: string, data: Record<string, unknown>): AuditEvent | null {
+  const kind = AUDIT_KIND_BY_EVENT[type];
+  const vehicleId = typeof data.vehicle_id === "string" ? data.vehicle_id : "";
+  const stamp = data.timestamp ?? data.last_updated ?? data.last_event_time;
+  const timestamp = typeof stamp === "string" ? stamp : "";
+  if (!kind || !vehicleId || !timestamp) return null;
+  const rawId = data.alert_id ?? data.evidence_id ?? data.incident_id;
+  const suffix = typeof rawId === "string" ? rawId : `${vehicleId}:${timestamp}`;
+  return {
+    audit_id: `${kind}:${suffix}`,
+    vehicle_id: vehicleId,
+    timestamp,
+    kind,
+    data,
   };
 }
 
@@ -384,6 +419,7 @@ export default function Dashboard() {
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [contexts, setContexts] = useState<
     Record<string, Record<string, VehicleContext>>
   >({});
@@ -415,8 +451,9 @@ export default function Dashboard() {
       fetchJson<ComplianceDoc[]>("/api/compliance"),
       fetchJson<Record<string, TelemetrySample[]>>("/api/history"),
       fetchJson<Record<string, Record<string, VehicleContext>>>("/api/context"),
+      fetchJson<AuditEvent[]>("/api/audit"),
     ])
-      .then(([vs, ins, as, cs, hist, ctx]) => {
+      .then(([vs, ins, as, cs, hist, ctx, auditEvents]) => {
         if (!active) return;
         setVehicles(vs);
         setIncidents(ins);
@@ -424,6 +461,7 @@ export default function Dashboard() {
         setCompliance(cs);
         setHistory(hist);
         setContexts(ctx);
+        setAudit(auditEvents);
       })
       .catch(() => {
         // SSE snapshot is still available if REST is temporarily unavailable.
@@ -440,6 +478,14 @@ export default function Dashboard() {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
 
+    const appendAudit = (type: string, data: Record<string, unknown>) => {
+      const record = auditEventFrom(type, data);
+      if (!record) return;
+      setAudit((prev) =>
+        [record, ...prev.filter((item) => item.audit_id !== record.audit_id)].slice(0, 2000)
+      );
+    };
+
     es.onmessage = (e: MessageEvent) => {
       const event = JSON.parse(e.data) as { type: string; data: unknown };
 
@@ -452,6 +498,7 @@ export default function Dashboard() {
           history?: Record<string, TelemetrySample[]>;
           temp_history?: Record<string, TelemetrySample[]>;
           contexts?: Record<string, Record<string, VehicleContext>>;
+          audit?: AuditEvent[];
         };
         setVehicles(snap.vehicles ?? []);
         setIncidents(snap.incidents ?? []);
@@ -459,6 +506,7 @@ export default function Dashboard() {
         setCompliance(snap.compliance ?? []);
         setHistory(snap.history ?? snap.temp_history ?? {});
         setContexts(snap.contexts ?? {});
+        setAudit(snap.audit ?? []);
         return;
       }
 
@@ -493,6 +541,7 @@ export default function Dashboard() {
             [v.vehicle_id]: [...base, sample].slice(-120),
           };
         });
+        appendAudit("telemetry", v as unknown as Record<string, unknown>);
         return;
       }
 
@@ -522,12 +571,14 @@ export default function Dashboard() {
           }
           return [incident, ...prev];
         });
+        appendAudit("incidents", incident as unknown as Record<string, unknown>);
         return;
       }
 
       if (event.type === "alerts") {
         const a = event.data as Alert;
         setAlerts((prev) => [a, ...prev.slice(0, 99)]);
+        appendAudit("alerts", a as unknown as Record<string, unknown>);
         return;
       }
 
@@ -551,12 +602,14 @@ export default function Dashboard() {
             [context.context_kind]: context,
           },
         }));
+        appendAudit("context", record as unknown as Record<string, unknown>);
         return;
       }
 
       if (event.type === "compliance") {
         const c = event.data as ComplianceDoc;
         setCompliance((prev) => [c, ...prev.slice(0, 49)]);
+        appendAudit("compliance", c as unknown as Record<string, unknown>);
       }
     };
 
@@ -727,8 +780,8 @@ export default function Dashboard() {
               incidents={incidents}
               alerts={alerts}
               compliance={compliance}
-              history={history}
               contexts={contexts}
+              audit={audit}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               canShowAllNormal={canShowAllNormal(vehicles, connected, Date.now())}

@@ -3,12 +3,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   Alert,
+  AuditEvent,
   ComplianceDoc,
   Incident,
   TelemetrySample,
   Vehicle,
   VehicleContext,
 } from "../app/page";
+import { isLiveAlert } from "../lib/status";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
@@ -185,7 +187,9 @@ function downloadComplianceCsv(
 }
 
 type TabKey = "fleet" | "alerts" | "incidents" | "history" | "docs";
-type HistoryKind = "telemetry" | "alert" | "context" | "document";
+type HistoryKind = "telemetry" | "alert" | "incident" | "context" | "document";
+
+const ALL_HISTORY = "__all__";
 
 interface HistoryItem {
   id: string;
@@ -197,6 +201,7 @@ interface HistoryItem {
   severity?: string;
   temperature?: number | null;
   setpoint?: number;
+  vehicleName?: string;
 }
 
 function timestampValue(ts: string | null | undefined): number {
@@ -585,7 +590,7 @@ function ComplianceCard({ doc }: { doc: ComplianceDoc }) {
 function HistoryCard({ item }: { item: HistoryItem }) {
   const color = SEVERITY_COLOR[item.severity ?? ""] ?? "#9ca3af";
   const kindColor =
-    item.kind === "alert"
+    item.kind === "alert" || item.kind === "incident"
       ? "text-orange-400"
       : item.kind === "context"
         ? "text-blue-300"
@@ -605,6 +610,9 @@ function HistoryCard({ item }: { item: HistoryItem }) {
       </div>
       <div className="mt-1 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold capitalize text-white">
+          {item.vehicleName && (
+            <span className="text-cyan-300">{item.vehicleName} · </span>
+          )}
           {item.title}
         </span>
         {item.temperature != null && (
@@ -619,6 +627,92 @@ function HistoryCard({ item }: { item: HistoryItem }) {
       </div>
     </div>
   );
+}
+
+function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
+  const data = record.data;
+  const text = (key: string): string =>
+    typeof data[key] === "string" ? (data[key] as string) : "";
+  const base = {
+    id: `audit-${record.audit_id}`,
+    timestamp: record.timestamp,
+    vehicleName: text("vehicle_name") || undefined,
+  };
+
+  if (record.kind === "telemetry") {
+    const sample = data as unknown as TelemetrySample;
+    return {
+      ...base,
+      kind: "telemetry",
+      badge: "SENSOR READING",
+      title: sample.severity?.replace(/_/g, " ") ?? "sample",
+      detail:
+        [
+          sample.cause?.replace(/_/g, " "),
+          sample.speed_kmh != null ? `${Math.round(sample.speed_kmh)} km/h` : null,
+          sample.deviation != null
+            ? `${sample.deviation >= 0 ? "+" : ""}${sample.deviation.toFixed(1)}°C deviation`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ") || "Telemetry persisted to the audit trail",
+      severity: sample.severity,
+      temperature: sample.temperature_celsius,
+      setpoint: sample.setpoint_celsius,
+    };
+  }
+
+  if (record.kind === "alert") {
+    const alert = data as unknown as Alert;
+    return {
+      ...base,
+      kind: "alert",
+      badge: "ALERT",
+      title: alert.severity?.replace(/_/g, " ") ?? "temperature event",
+      detail: alert.message || `${alert.cause?.replace(/_/g, " ") ?? "cause unknown"}`,
+      severity: alert.severity,
+    };
+  }
+
+  if (record.kind === "incident") {
+    const incident = data as unknown as Incident;
+    return {
+      ...base,
+      kind: "incident",
+      badge: "INCIDENT",
+      title: `${incident.severity?.replace(/_/g, " ") ?? "incident"} · ${incident.status ?? "unknown"}`,
+      detail: `${incident.cause?.replace(/_/g, " ") ?? "cause unknown"} · ${incident.breach_start ?? incident.start_time ?? "—"} → ${incident.end_time ?? "ongoing"}`,
+      severity: incident.severity,
+    };
+  }
+
+  if (record.kind === "context") {
+    const nested = data.context as VehicleContext | undefined;
+    const context = (nested ?? data) as unknown as VehicleContext;
+    if (!context.context_kind) return null;
+    return {
+      ...base,
+      kind: "context",
+      badge: "CONTEXT",
+      title: CONTEXT_KIND_LABEL[context.context_kind] ?? context.context_kind,
+      detail: `${contextSummary(context)} · source ${context.source_asset_id}`,
+      severity: isAttention(context) ? "warning" : "normal",
+    };
+  }
+
+  if (record.kind === "compliance") {
+    const doc = data as unknown as ComplianceDoc;
+    return {
+      ...base,
+      kind: "document",
+      badge: "COMPLIANCE",
+      title: `${doc.regulatory_risk ?? "UNASSESSED"} risk record`,
+      detail: `${doc.cause?.replace(/_/g, " ") ?? "cause unknown"} · peak ${doc.peak_temperature?.toFixed(1) ?? "—"}°C · ${doc.evidence_id ?? "record"}`,
+      severity: doc.regulatory_risk === "HIGH" ? "active_breach" : "warning",
+    };
+  }
+
+  return null;
 }
 
 function printVehicleReport(
@@ -755,8 +849,8 @@ interface AlertFeedProps {
   incidents: Incident[];
   alerts: Alert[];
   compliance: ComplianceDoc[];
-  history: Record<string, TelemetrySample[]>;
   contexts?: ContextsByVehicle;
+  audit?: AuditEvent[];
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   canShowAllNormal?: boolean;
@@ -767,8 +861,8 @@ export default function AlertFeed({
   incidents,
   alerts,
   compliance,
-  history,
   contexts = {},
+  audit = [],
   selectedVehicleId,
   onSelect,
   canShowAllNormal = false,
@@ -803,6 +897,7 @@ export default function AlertFeed({
 
   useEffect(() => {
     if (
+      historyVehicleId !== ALL_HISTORY &&
       vehicles.length > 0 &&
       !vehicles.some((v) => v.vehicle_id === historyVehicleId)
     ) {
@@ -810,9 +905,24 @@ export default function AlertFeed({
     }
   }, [vehicles, historyVehicleId]);
 
-  const activeAlerts = alerts.filter(
-    (a) => a.severity === "active_breach" || a.severity === "predicted_breach"
-  );
+  // Alerts is a live operations feed, not the durable record. An alert is
+  // shown only while its vehicle is fresh and still reports the same active
+  // severity; resolved and superseded events stay in History / Incidents / Docs.
+  const liveAlerts = alerts
+    .filter(
+      (a) =>
+        a.source !== "coldchain-context-v7" &&
+        !a.context_kind &&
+        isLiveAlert(
+          a,
+          vehicles.find((v) => v.vehicle_id === a.vehicle_id),
+          now,
+        )
+    )
+    .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
+    .filter(
+      (a, i, arr) => arr.findIndex((other) => other.vehicle_id === a.vehicle_id) === i
+    );
   const openIncidents = incidents.filter((i) => i.status === "open");
   const allNormal = canShowAllNormal && vehicles.length > 0 && vehicles.every(
     (v) => v.severity === "normal"
@@ -820,70 +930,31 @@ export default function AlertFeed({
 
   const historyItems = useMemo<HistoryItem[]>(() => {
     if (!historyVehicleId) return [];
+    const labelFor = (id: string) =>
+      vehicles.find((v) => v.vehicle_id === id)?.vehicle_name ?? id;
 
-    const samples: HistoryItem[] = (history[historyVehicleId] ?? []).map(
-      (s, i) => ({
-        id: `telemetry-${s.timestamp ?? i}-${i}`,
-        kind: "telemetry",
-        timestamp: s.timestamp,
-        badge: "SENSOR READING",
-        title: s.severity?.replace(/_/g, " ") ?? "sample",
-        detail:
-          [
-            s.cause?.replace(/_/g, " "),
-            s.speed_kmh != null ? `${Math.round(s.speed_kmh)} km/h` : null,
-            s.deviation != null
-              ? `${s.deviation >= 0 ? "+" : ""}${s.deviation.toFixed(1)}°C deviation`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · ") || "Telemetry received from the API",
-        severity: s.severity,
-        temperature: s.temperature_celsius,
-        setpoint: s.setpoint_celsius,
+    return audit
+      .filter(
+        (record) =>
+          historyVehicleId === ALL_HISTORY || record.vehicle_id === historyVehicleId
+      )
+      .map((record) => {
+        const item = auditToHistoryItem(record);
+        if (!item) return null;
+        if (historyVehicleId === ALL_HISTORY && !item.vehicleName) {
+          item.vehicleName = labelFor(record.vehicle_id);
+        }
+        return item;
       })
-    );
-
-    const vehicleAlerts: HistoryItem[] = alerts
-      .filter((a) => a.vehicle_id === historyVehicleId)
-      .map((a, i) => ({
-        id: `alert-${a.alert_id ?? `${a.timestamp}-${i}`}`,
-        kind: "alert",
-        timestamp: a.timestamp,
-        badge: "ALERT",
-        title: a.severity.replace(/_/g, " "),
-        detail: a.message,
-        severity: a.severity,
-      }));
-
-    const docs: HistoryItem[] = compliance
-      .filter((c) => c.vehicle_id === historyVehicleId)
-      .map((c, i) => ({
-        id: `doc-${c.evidence_id ?? i}`,
-        kind: "document",
-        timestamp: c.timestamp,
-        badge: "COMPLIANCE",
-        title: `${c.regulatory_risk} risk record`,
-        detail: `${c.cause?.replace(/_/g, " ")} · peak ${c.peak_temperature?.toFixed(1) ?? "—"}°C · ${c.evidence_id ?? "record"}`,
-        severity: c.regulatory_risk === "HIGH" ? "active_breach" : "warning",
-      }));
-
-    const contextItems: HistoryItem[] = Object.values(
-      contexts[historyVehicleId] ?? {}
-    ).map((item: VehicleContext, i) => ({
-      id: `context-${item.context_kind}-${item.timestamp ?? i}`,
-      kind: "context",
-      timestamp: item.timestamp,
-      badge: "CONTEXT",
-      title: CONTEXT_KIND_LABEL[item.context_kind] ?? item.context_kind,
-      detail: `${contextSummary(item)} · source ${item.source_asset_id}`,
-      severity: isAttention(item) ? "warning" : "normal",
-    }));
-
-    return [...samples, ...vehicleAlerts, ...contextItems, ...docs]
+      .filter((item): item is HistoryItem => item != null)
       .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
-      .slice(0, 80);
-  }, [historyVehicleId, history, alerts, compliance, contexts]);
+      .slice(0, 200);
+  }, [audit, historyVehicleId, vehicles]);
+
+  const historyTotal =
+    historyVehicleId === ALL_HISTORY
+      ? audit.length
+      : audit.filter((record) => record.vehicle_id === historyVehicleId).length;
 
   // New alerts are prepended. Keep the visible rows in place instead of
   // pushing the list (and the rest of the page) down.
@@ -921,7 +992,7 @@ export default function AlertFeed({
     color?: string;
   }> = [
     { key: "fleet", label: "Fleet", count: vehicles.length },
-    { key: "alerts", label: "Alerts", count: activeAlerts.length, color: "bg-red-600" },
+    { key: "alerts", label: "Alerts", count: liveAlerts.length, color: "bg-red-600" },
     {
       key: "incidents",
       label: "Incidents",
@@ -932,9 +1003,6 @@ export default function AlertFeed({
     { key: "docs", label: "Docs", count: compliance.length, color: "bg-purple-700" },
   ];
 
-  const historyVehicle = vehicles.find(
-    (v) => v.vehicle_id === historyVehicleId
-  );
   const visibleIncidents = incidents
     .filter((i) => (showResolved ? i.status === "resolved" : i.status === "open"))
     .sort((a, b) => timestampValue(b.last_event_time) - timestampValue(a.last_event_time));
@@ -1021,10 +1089,14 @@ export default function AlertFeed({
 
         {tab === "alerts" && (
           <>
-            {alerts.length === 0 && (
-              <p className="text-gray-500 text-xs text-center py-8">No alerts yet</p>
+            <p className="text-[10px] leading-relaxed text-gray-500">
+              Live temperature transitions only. Resolved and superseded events are
+              kept in History, Incidents and Docs.
+            </p>
+            {liveAlerts.length === 0 && (
+              <p className="text-gray-500 text-xs text-center py-8">No live alerts</p>
             )}
-            {alerts.map((a, i) => (
+            {liveAlerts.map((a, i) => (
               <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} />
             ))}
           </>
@@ -1068,12 +1140,14 @@ export default function AlertFeed({
             <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-gray-800 bg-gray-900 px-3 py-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold tracking-widest text-cyan-300">
-                  VEHICLE HISTORY
+                  AUDIT TRAIL
                 </span>
                 <button
                   type="button"
-                  disabled={!historyVehicleId}
-                  onClick={() => historyVehicleId && onSelect?.(historyVehicleId)}
+                  disabled={!historyVehicleId || historyVehicleId === ALL_HISTORY}
+                  onClick={() =>
+                    historyVehicleId !== ALL_HISTORY && onSelect?.(historyVehicleId)
+                  }
                   className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-400 hover:border-cyan-600 hover:text-cyan-300 disabled:opacity-40"
                   title="Centre the active map on this vehicle"
                 >
@@ -1086,7 +1160,7 @@ export default function AlertFeed({
                 className="mt-1.5 w-full rounded-md border border-gray-700 bg-gray-800 px-2 py-1.5 text-xs text-white"
                 aria-label="Vehicle history selector"
               >
-                {vehicles.length === 0 && <option>Waiting for vehicles…</option>}
+                <option value={ALL_HISTORY}>All vehicles · {audit.length} events</option>
                 {vehicles.map((v) => (
                   <option key={v.vehicle_id} value={v.vehicle_id}>
                     {v.vehicle_name} · {v.vehicle_id}
@@ -1094,13 +1168,13 @@ export default function AlertFeed({
                 ))}
               </select>
               <div className="mt-1 text-[10px] text-gray-500">
-                Live telemetry and events from the API
+                Persistent audit events · showing {historyItems.length} of {historyTotal}
               </div>
             </div>
 
             {historyItems.length === 0 && (
               <p className="py-8 text-center text-xs text-gray-500">
-                Waiting for {historyVehicle?.vehicle_name ?? "vehicle"} data…
+                Waiting for persisted events…
               </p>
             )}
             {historyItems.map((item) => (

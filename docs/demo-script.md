@@ -12,7 +12,7 @@ Use this as a narration/run-of-show when recording. Keep the video to about 4:30
 | 2:50–3:25 | Mode switch | “Switching to 2D keeps the same centre and zoom — it behaves like a theme change, not a navigation.” Switch to 2D and back. |
 | 3:25–3:55 | Context streams | “A second Condense transform v7 adds health, driver-safety, shipment and observed-zone context. The detail panel shows each stream with its original simulator asset id; correlation is synthetic and clearly labelled.” Open **Details & chart** and scroll to the context cards. |
 | 3:55–4:20 | Alert and incident | “At the scripted failure, the alert appears in the feed. Clicking it selects the vehicle and re-centres the active map. The Incidents tab shows the open incident state and timeline.” Show the predicted/active breach and detail panel chart. |
-| 4:20–4:35 | History and docs | “The History tab combines API telemetry, alerts and evidence for one vehicle. The Docs tab explains metric definitions. Everything shown here comes from persisted API state.” |
+| 4:20–4:35 | History and docs | “Alerts is live only — it clears when the vehicle recovers or goes stale. History is the audit trail: telemetry, alerts, incidents, context and evidence persist in SQLite across refreshes and restarts. The picker can show one vehicle or All vehicles. The Docs tab explains metric definitions.” |
 | 4:35–4:45 | API health and repo SHA | “The API health endpoint distinguishes connected from actually live data. The judged commit SHA is shown here.” Show `/health` and the final commit SHA. |
 
 ## What to disclose verbally

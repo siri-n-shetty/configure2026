@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -211,7 +212,7 @@ class PersistenceTests(unittest.TestCase):
         store.close()
         engine.close()
 
-    def test_stale_vehicles_and_their_history_are_pruned(self):
+    def test_stale_vehicles_are_pruned_but_audit_history_is_preserved(self):
         store = Store(self.api_path)
         store.ingest("telemetry", reading(0), iso(BASE))
         store.ingest("telemetry", reading(5, vehicle_id="FRESH"), iso(BASE + 5))
@@ -223,8 +224,34 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(
             [v["vehicle_id"] for v in store.records("vehicles")], ["FRESH"]
         )
-        self.assertNotIn("TEST-7", store.temp_history())
+        # The live row disappears; the audit trail does not.
+        self.assertIn("TEST-7", store.temp_history())
         self.assertIn("FRESH", store.temp_history())
+        audit = store.audit_trail()
+        self.assertEqual({row["vehicle_id"] for row in audit}, {"TEST-7", "FRESH"})
+        self.assertTrue(all(row["kind"] == "telemetry" for row in audit))
+        store.close()
+
+    def test_existing_history_is_backfilled_into_audit_on_startup(self):
+        db = sqlite3.connect(self.api_path)
+        db.executescript("""
+            CREATE TABLE history (vehicle_id TEXT, ts REAL, payload TEXT,
+                                  PRIMARY KEY(vehicle_id,ts));
+        """)
+        db.execute(
+            "INSERT INTO history VALUES (?,?,?)",
+            ("OLD-1", BASE, json.dumps(reading(0, vehicle_id="OLD-1"))),
+        )
+        db.commit()
+        db.close()
+
+        store = Store(self.api_path)
+        audit = store.audit_trail()
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit[0]["vehicle_id"], "OLD-1")
+        self.assertEqual(audit[0]["kind"], "telemetry")
+        self.assertEqual(audit[0]["timestamp"], iso(BASE).replace("+00:00", "Z"))
+        self.assertEqual(len(store.audit_trail()), 1)  # reopening is idempotent
         store.close()
 
     def test_restart_clears_persisted_trail_geometry(self):
@@ -468,7 +495,11 @@ class ContextPersistenceTests(unittest.TestCase):
         self.assertEqual(
             store.snapshot()["contexts"]["TEST-7"]["vehicle-health"]["severity"], "normal"
         )
+        audit = store.audit_trail("TEST-7")
+        self.assertEqual([row["kind"] for row in audit], ["context", "telemetry"])
+        self.assertEqual(audit[0]["data"]["source_asset_id"], "TRUCK_001")
         self.assertEqual(store.ingest("context", event, iso(BASE + 10)), [])
+        self.assertEqual(len(store.audit_trail("TEST-7")), 2)
         store.close()
 
 
