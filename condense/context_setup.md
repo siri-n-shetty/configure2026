@@ -88,6 +88,11 @@ Use the same Kafka secret as v6; never paste it into chat, logs or docs.
 | `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` |
 | `ACTIVE_VEHICLE_IDS` | Optional comma-separated seed IDs; leave empty for discovery. Additional telemetry IDs are always learned. For the five-vehicle demo, seed `20101090,20101091,20101092,20101093,20101094` if the live generator emits only a subset. |
 
+If the Condense form has no `ACTIVE_VEHICLE_IDS` field, no environment edit is
+needed: `condense/context_transform.py` already uses that five-ID list as its
+default seed. Upload that file as `ColdChain Context v7` and restart the
+transform. Telemetry can still add more IDs; this seed is not a cap.
+
 If the dashboard shows fewer live vehicles than expected, check the last 15 minutes
 of received telemetry before changing UI code. Context rules can only learn IDs
 that actually arrive. Configure the Condense generator to emit all five demo IDs

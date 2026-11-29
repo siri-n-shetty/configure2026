@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 CONTEXT_SOURCE = "coldchain-context-v7"
 DEFAULT_ACTIVE_IDS = ()  # no fixed fleet or vehicle-count ceiling
+DEMO_SEED_IDS = ("20101090", "20101091", "20101092", "20101093", "20101094")
 SOURCES = {
     "vehicle-health": "vehicle-health",
     "driver-behavior": "driver-behavior",
@@ -409,9 +410,9 @@ def main():
     state_file = os.getenv("CONTEXT_STATE_FILE", "/app/state/context_v7.json")
     active_ids = tuple(
         item.strip()
-        for item in os.getenv("ACTIVE_VEHICLE_IDS", ",".join(DEFAULT_ACTIVE_IDS)).split(",")
+        for item in os.getenv("ACTIVE_VEHICLE_IDS", ",".join(DEMO_SEED_IDS)).split(",")
         if item.strip()
-    ) or DEFAULT_ACTIVE_IDS
+    )
     security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT")
     config = dict(
         bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"],

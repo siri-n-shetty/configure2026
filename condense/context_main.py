@@ -17,9 +17,9 @@ from pathlib import Path
 from kafka import KafkaConsumer, KafkaProducer
 
 try:
-    from .context import CONTEXT_SOURCE, ContextRules, DEFAULT_ACTIVE_IDS, SOURCES, restore_context_checkpoints
+    from .context import CONTEXT_SOURCE, ContextRules, DEMO_SEED_IDS, SOURCES, restore_context_checkpoints
 except ImportError:  # standalone application entry point
-    from context import CONTEXT_SOURCE, ContextRules, DEFAULT_ACTIVE_IDS, SOURCES, restore_context_checkpoints
+    from context import CONTEXT_SOURCE, ContextRules, DEMO_SEED_IDS, SOURCES, restore_context_checkpoints
 
 
 REQUIRED_ENV = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_USERNAME", "KAFKA_PASSWORD")
@@ -66,9 +66,9 @@ def main():
     state_file = os.getenv("CONTEXT_STATE_FILE", "/app/state/context_v7.json")
     active_ids = tuple(
         item.strip()
-        for item in os.getenv("ACTIVE_VEHICLE_IDS", ",".join(DEFAULT_ACTIVE_IDS)).split(",")
+        for item in os.getenv("ACTIVE_VEHICLE_IDS", ",".join(DEMO_SEED_IDS)).split(",")
         if item.strip()
-    ) or DEFAULT_ACTIVE_IDS
+    )
     security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT")
     config = dict(
         bootstrap_servers=os.environ["KAFKA_BOOTSTRAP_SERVERS"],

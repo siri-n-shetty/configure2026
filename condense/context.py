@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 CONTEXT_SOURCE = "coldchain-context-v7"
 DEFAULT_ACTIVE_IDS = ()  # no fixed fleet or vehicle-count ceiling
+DEMO_SEED_IDS = ("20101090", "20101091", "20101092", "20101093", "20101094")
 SOURCES = {
     "vehicle-health": "vehicle-health",
     "driver-behavior": "driver-behavior",
