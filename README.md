@@ -69,6 +69,7 @@ The current generator emits five vehicles, but the application has no fixed flee
 - **Sidebar** — Fleet, Alerts, Incidents, History and Docs share a fixed-width scroll area. History has an **All vehicles** option and a **Centre →** action; the picker itself does not move the map.
 - **Selected vehicle** — compact panel with received engine temperature, coolant temperature from context, speed, fuel and ignition. **Details & chart** adds RPM, tyre pressures, observed GPS, source provenance, context cards and the engine-temperature chart. No setpoint or allowed-range shading is drawn.
 - **GPS trails** — only the selected vehicle's observed breadcrumb trail is drawn. Large jumps, invalid coordinates, long gaps and stale vehicles break or discard the trail. No planned route, stop, depot or destination is published.
+- **Recorded replay** — the **Replay** button switches from the live Kafka feed to `dashboard/public/replay/received-session.json`, a static recording of received telemetry and context events with play/pause, scrub and speed controls. The header reads `recorded`, and the replay clock drives the same freshness and warning rules as live mode. It is a demo fallback, not a second Kafka connection. Regenerate it with `python dashboard/tools/build_replay.py` while the API is running.
 
 ### Reading the metrics
 

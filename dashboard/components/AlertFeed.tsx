@@ -58,9 +58,9 @@ function timestampValue(ts: string | null | undefined): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-function relativeTime(ts: string | null | undefined): string {
+function relativeTime(ts: string | null | undefined, now: number = Date.now()): string {
   if (!ts) return "—";
-  const diff = Date.now() - new Date(ts).getTime();
+  const diff = now - new Date(ts).getTime();
   if (!Number.isFinite(diff)) return "—";
   const s = Math.max(0, Math.floor(diff / 1000));
   if (s < 60) return `${s}s ago`;
@@ -140,9 +140,11 @@ function FleetRow({
 function AlertCard({
   alert,
   onSelect,
+  now,
 }: {
   alert: Alert;
   onSelect?: (vehicleId: string) => void;
+  now: number;
 }) {
   const color = SEVERITY_COLOR[alert.severity] ?? "#8b95a3";
   const bg = SEVERITY_BG[alert.severity] ?? "border-[#202832] bg-transparent";
@@ -160,9 +162,9 @@ function AlertCard({
           {SEV_LABEL[alert.severity] ?? alert.severity}
         </span>
         <span className="text-right text-[10px] leading-tight ui-muted">
-          context {relativeTime(alert.timestamp)}
+          context {relativeTime(alert.timestamp, now)}
           <br />
-          telemetry {relativeTime(alert.updated_at ?? alert.timestamp)}
+          telemetry {relativeTime(alert.updated_at ?? alert.timestamp, now)}
         </span>
       </div>
 
@@ -180,13 +182,13 @@ function AlertCard({
   );
 }
 
-function HistoryCard({ item }: { item: HistoryItem }) {
+function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
   return (
     <div className="border-b ui-hairline py-2.5 last:border-0">
       <div className="flex items-center justify-between gap-2">
         <span className="ui-kicker">{item.badge}</span>
         <span className="shrink-0 text-[10px] ui-muted" title={item.timestamp ?? ""}>
-          {formatTime(item.timestamp)} · {relativeTime(item.timestamp)}
+          {formatTime(item.timestamp)} · {relativeTime(item.timestamp, now)}
         </span>
       </div>
       <div className="mt-1 flex items-center justify-between gap-2">
@@ -275,6 +277,7 @@ interface AlertFeedProps {
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   canShowAllNormal?: boolean;
+  now?: number;
 }
 
 export default function AlertFeed({
@@ -285,12 +288,15 @@ export default function AlertFeed({
   selectedVehicleId,
   onSelect,
   canShowAllNormal = false,
+  now: clock,
 }: AlertFeedProps) {
   const [tab, setTab] = useState<TabKey>("fleet");
   const [historyVehicleId, setHistoryVehicleId] = useState("");
-  const [now, setNow] = useState(Date.now());
+  const [localNow, setLocalNow] = useState(Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastSelectedRef = useRef(selectedVehicleId);
+  // A replay frame supplies its own clock; live mode follows the wall clock.
+  const now = clock ?? localNow;
   const prevScrollRef = useRef({
     tab: "",
     key: "",
@@ -299,7 +305,7 @@ export default function AlertFeed({
   });
 
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => setLocalNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
@@ -458,7 +464,7 @@ export default function AlertFeed({
               <p className="py-8 text-center text-xs ui-muted">No live warnings</p>
             )}
             {liveAlerts.map((a, i) => (
-              <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} />
+              <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} now={now} />
             ))}
           </>
         )}
@@ -520,7 +526,7 @@ export default function AlertFeed({
               </p>
             )}
             {historyItems.map((item) => (
-              <HistoryCard key={item.id} item={item} />
+              <HistoryCard key={item.id} item={item} now={now} />
             ))}
           </>
         )}
