@@ -53,14 +53,14 @@ export default function FleetBrief({ brief, onSelect }: Props) {
   const dwell = brief?.geofence_dwell[0] ?? null;
 
   return (
-    <section className="rounded-lg border border-[#202832] bg-[#0d1218]/95 backdrop-blur-sm shadow-xl">
+    <section className="rounded-lg border border-[#202832] bg-[#0d1218]/95 backdrop-blur-sm">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#202832]">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-[#202832]">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-sm font-bold text-white">Fleet Brief</span>
           {brief && attention > 0 ? (
             <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-xs font-semibold text-amber-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
               {attention} need attention
             </span>
           ) : brief ? (
@@ -86,12 +86,12 @@ export default function FleetBrief({ brief, onSelect }: Props) {
       </div>
 
       {!collapsed && (
-        <div className="p-4">
+        <div className="max-h-[45vh] overflow-y-auto p-4">
           {/* Horizontal layout */}
-          <div className="flex gap-6">
+          <div className="fleet-brief-grid">
             
             {/* Attention List */}
-            <div className="w-48 shrink-0">
+            <div className="min-w-0">
               <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide mb-2">
                 Needs attention
               </div>
@@ -107,7 +107,7 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                         <span className="w-5 h-5 rounded-full bg-amber-500/30 flex items-center justify-center text-[10px] font-bold text-amber-400 shrink-0">
                           {i + 1}
                         </span>
-                        <span className="text-xs text-white truncate">{row.vehicle_id}</span>
+                        <span className="text-xs text-white break-all">{row.vehicle_id}</span>
                       </div>
                       <span className={`text-sm font-mono font-bold shrink-0 ${(row.metrics.engine_temp_c ?? 0) > 100 ? "text-amber-400" : "text-green-400"}`}>
                         {numberText(row.metrics.engine_temp_c, "°", 0)}
@@ -121,7 +121,7 @@ export default function FleetBrief({ brief, onSelect }: Props) {
             </div>
 
             {/* Warning Trend */}
-            <div className="w-40 shrink-0">
+            <div className="min-w-0">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">Trend</span>
                 <span className="text-[10px] font-mono text-amber-400">{totalWarnings} total</span>
@@ -140,7 +140,7 @@ export default function FleetBrief({ brief, onSelect }: Props) {
             </div>
 
             {/* Area Baseline */}
-            <div className="w-36 shrink-0">
+            <div className="min-w-0">
               <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide mb-2">Area baseline</div>
               {area ? (
                 <div className="space-y-1">
@@ -161,7 +161,7 @@ export default function FleetBrief({ brief, onSelect }: Props) {
             </div>
 
             {/* Driver Behavior */}
-            <div className="w-32 shrink-0">
+            <div className="min-w-0">
               <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide mb-2">Driver</div>
               {density ? (
                 <div className="space-y-1">
@@ -181,7 +181,7 @@ export default function FleetBrief({ brief, onSelect }: Props) {
             </div>
 
             {/* Zone Dwell */}
-            <div className="w-28 shrink-0">
+            <div className="min-w-0">
               <div className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide mb-2">Dwell</div>
               {dwell ? (
                 <div>

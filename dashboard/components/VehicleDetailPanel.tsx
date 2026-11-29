@@ -150,7 +150,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           <div className="flex items-start justify-between">
             <div>
               <div className="flex items-center gap-3 mb-2">
-                <span className="text-2xl font-bold text-[#e6eaf0]">{v.vehicle_name}</span>
+                <span className="text-base font-semibold text-[#e6eaf0]">{v.vehicle_name}</span>
                 {shipmentId && (
                   <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
                     {shipmentId}
@@ -160,9 +160,9 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
               <div className="flex items-center gap-3">
                 <span 
                   className="h-4 w-4 rounded-full" 
-                  style={{ background: statusColor, boxShadow: `0 0 12px ${statusColor}80` }} 
+                  style={{ background: statusColor }}
                 />
-                <span className={`text-base font-semibold ${
+                <span className={`text-sm font-medium ${
                   isWarning ? "text-amber-400" : severity === "normal" ? "text-green-400" : "text-gray-400"
                 }`}>
                   {statusLabel}
@@ -236,7 +236,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 : "bg-[#111820] border-[#202832]"
             }`}>
               <div className="text-xs text-[#8b95a3] mb-1">Engine temperature</div>
-              <div className={`text-2xl font-bold font-mono ${
+              <div className={`text-base font-medium font-mono ${
                 (engineTemp ?? 0) > 100 ? "text-amber-400" : "text-[#e6eaf0]"
               }`}>
                 {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
@@ -245,7 +245,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
             </div>
             <div className="rounded-xl p-4 bg-[#111820] border border-[#202832]">
               <div className="text-xs text-[#8b95a3] mb-1">Speed</div>
-              <div className="text-2xl font-bold font-mono text-[#e6eaf0]">
+              <div className="text-base font-medium font-mono text-[#e6eaf0]">
                 {v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
               </div>
               <div className="text-[10px] text-blue-400 mt-1">Received</div>
@@ -384,31 +384,29 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 return (
                   <div 
                     key={kind} 
-                    className={`rounded-2xl overflow-hidden border-2 transition-all ${
+                    className={`rounded-lg overflow-hidden border ${
                       attention 
-                        ? "border-amber-500/50 bg-gradient-to-br from-amber-500/15 via-amber-500/5 to-transparent shadow-[0_0_30px_rgba(245,158,11,0.15)]" 
-                        : "border-green-500/30 bg-gradient-to-br from-green-500/10 via-green-500/5 to-transparent"
+                        ? "border-amber-500/25 bg-[#111820]"
+                        : "border-[#202832] bg-[#111820]"
                     }`}
                   >
                     {/* Header */}
-                    <div className={`px-5 py-4 ${attention ? "bg-amber-500/10" : "bg-green-500/5"}`}>
+                    <div className="px-5 py-4">
                       <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                          <span className="text-2xl">{icons[kind] ?? "📊"}</span>
-                          <span className="text-lg font-bold text-white">
+                          <span className="text-sm font-semibold text-[#e6eaf0]">
                             {CONTEXT_KIND_LABEL[kind] ?? kind}
                           </span>
                         </div>
-                        <span className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-semibold ${
+                        <span className={`flex items-center gap-2 px-2 py-1 rounded text-xs font-medium ${
                           attention 
-                            ? "bg-amber-500/30 text-amber-300 border border-amber-500/50" 
-                            : "bg-green-500/25 text-green-300 border border-green-500/40"
+                            ? "bg-amber-500/10 text-amber-300"
+                            : "text-[#8b95a3]"
                         }`}>
                           <span 
-                            className={`h-2.5 w-2.5 rounded-full ${itemFresh ? "animate-pulse" : ""}`}
+                            className="h-1.5 w-1.5 rounded-full"
                             style={{ 
                               background: attention ? "#f59e0b" : "#22c55e",
-                              boxShadow: `0 0 10px ${attention ? "#f59e0b" : "#22c55e"}` 
                             }} 
                           />
                           {itemFresh ? "Live" : "Stale"} · {attention ? "Attention" : "Nominal"}
@@ -418,16 +416,16 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                     </div>
                     
                     {/* Why attention/nominal section */}
-                    <div className={`px-5 py-4 ${attention ? "bg-amber-900/20" : "bg-[#111820]"}`}>
-                      <div className={`text-sm font-bold mb-3 flex items-center gap-2 ${attention ? "text-amber-400" : "text-green-400"}`}>
-                        {attention ? "⚠️" : "✅"} {attention ? "Why attention:" : "Why nominal:"}
+                    <div className="px-5 py-4 border-t border-[#202832]">
+                      <div className={`text-sm font-medium mb-3 ${attention ? "text-amber-400" : "text-[#c7ced8]"}`}>
+                        {attention ? "Why attention:" : "Why nominal:"}
                       </div>
                       {attention && reasons.length ? (
                         <div className="space-y-2">
                           {reasons.map((reason, ri) => (
                             <div 
                               key={ri} 
-                              className="flex items-center gap-3 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20"
+                              className="flex items-center gap-3 py-1"
                             >
                               <span className="text-amber-400 font-bold">•</span>
                               <span className="text-sm text-[#e6eaf0]">{reason}</span>
@@ -435,7 +433,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                           ))}
                         </div>
                       ) : (
-                        <div className="px-3 py-2 rounded-lg bg-green-500/10 border border-green-500/20 text-sm text-[#c7ced8]">
+                        <div className="text-sm text-[#c7ced8]">
                           {contextNominalNote(kind)}
                         </div>
                       )}
@@ -468,14 +466,14 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                                   key={key} 
                                   className={`rounded-lg px-3 py-2.5 border ${
                                     highlight 
-                                      ? "bg-amber-500/15 border-amber-500/40" 
+                                      ? "bg-amber-500/5 border-amber-500/20"
                                       : "bg-[#111820] border-[#202832]"
                                   }`}
                                 >
                                   <div className="text-[10px] text-[#6b7280] uppercase tracking-wide mb-1">
                                     {key.replace(/_/g, " ")}
                                   </div>
-                                  <div className={`font-mono text-base font-bold ${
+                                  <div className={`font-mono text-sm font-medium ${
                                     highlight ? "text-amber-400" : "text-white"
                                   }`}>
                                     {metricText(item.metrics[key])}

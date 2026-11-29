@@ -35,7 +35,7 @@ const SEV_LABEL: Record<string, string> = {
   unknown: "○ Unknown",
 };
 
-type TabKey = "fleet" | "alerts" | "incidents" | "history" | "docs";
+type TabKey = "fleet" | "alerts" | "history" | "docs";
 type HistoryKind = "received" | "alert" | "context";
 
 const ALL_HISTORY = "__all__";
@@ -115,14 +115,14 @@ function FleetRow({
       >
         <span className="flex min-w-0 items-center gap-3">
           <span
-            className="h-3 w-3 shrink-0 rounded-full shadow-lg"
-            style={{ background: color, boxShadow: `0 0 8px ${color}60` }}
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ background: color }}
           />
-          <span className="truncate text-sm font-semibold text-[#e6eaf0]">
+          <span className="truncate text-sm font-medium text-[#e6eaf0]">
             {vehicle.vehicle_name}
           </span>
         </span>
-        <span className="shrink-0 font-mono text-base font-bold" style={{ color }}>
+        <span className="shrink-0 font-mono text-sm font-medium" style={{ color }}>
           {(vehicle.engine_temp_c ?? vehicle.temperature_celsius)?.toFixed(1) ?? "—"}°C
         </span>
       </button>
@@ -187,17 +187,17 @@ function AlertCard({
     <button
       type="button"
       onClick={() => onSelect?.(alert.vehicle_id)}
-      className={`w-full rounded-xl border ${bg} p-4 text-left transition-all hover:scale-[1.01] hover:shadow-lg mb-3`}
+      className={`w-full rounded-lg border ${bg} p-4 text-left transition-colors mb-3`}
       title="Select vehicle and centre map"
     >
       {/* Header row */}
       <div className="flex items-center justify-between gap-3 mb-2">
         <div className="flex items-center gap-2">
           <span 
-            className="h-3 w-3 rounded-full animate-pulse" 
-            style={{ background: color, boxShadow: `0 0 10px ${color}` }} 
+            className="h-2 w-2 rounded-full"
+            style={{ background: color }}
           />
-          <span className="text-base font-bold text-[#e6eaf0]">{alert.vehicle_name}</span>
+          <span className="text-sm font-semibold text-[#e6eaf0]">{alert.vehicle_name}</span>
         </div>
         <span className="text-xs text-[#6b7280]">
           {relativeTime(alert.timestamp, now)}
@@ -461,7 +461,6 @@ export default function AlertFeed({
   }> = [
     { key: "fleet", label: "Fleet", count: vehicles.length },
     { key: "alerts", label: "Alerts", count: liveAlerts.length },
-    { key: "incidents", label: "Incidents" },
     { key: "history", label: "History" },
     { key: "docs", label: "Docs" },
   ];
@@ -549,22 +548,6 @@ export default function AlertFeed({
               <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} now={now} />
             ))}
           </>
-        )}
-
-        {tab === "incidents" && (
-          <div className="rounded-md border ui-hairline p-3 text-xs leading-relaxed ui-muted">
-            <div className="ui-kicker mb-2">No inferred incidents</div>
-            <p>
-              The received datastream contains no cargo temperature, setpoint,
-              door state or refrigeration state, so this dashboard does not
-              create cargo incidents or compliance evidence.
-            </p>
-            <p className="mt-2">
-              Generated outputs from the deployed processor v6 remain available
-              for the original exercise but are intentionally not consumed here.
-              Context warnings are shown in Alerts and retained in History.
-            </p>
-          </div>
         )}
 
         {tab === "history" && (

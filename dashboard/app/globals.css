@@ -15,14 +15,14 @@
   --muted: #8b95a3;
   --subtle: #5f6a78;
   
-  /* Status colors - brighter and more visible */
-  --warning: #f59e0b;
+  /* Restrained accents for meaningful status changes. */
+  --warning: #d4a72c;
   --warning-bg: rgba(245, 158, 11, 0.12);
   --warning-border: rgba(245, 158, 11, 0.4);
   --danger: #ef4444;
   --danger-bg: rgba(239, 68, 68, 0.12);
   --danger-border: rgba(239, 68, 68, 0.4);
-  --normal: #22c55e;
+  --normal: #4f9e78;
   --normal-bg: rgba(34, 197, 94, 0.08);
   --normal-border: rgba(34, 197, 94, 0.3);
   --stale: #6b7280;
@@ -40,7 +40,7 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-sans), "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
@@ -94,6 +94,13 @@ body {
   border-color: var(--line-soft);
 }
 
+/* Size sections by available panel width, not by viewport width. */
+.fleet-brief-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 24px;
+}
+
 /* Status badge styles */
 .status-warning {
   background: var(--warning-bg);
@@ -128,8 +135,7 @@ body {
 }
 
 .alert-card:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  border-color: #39434f;
 }
 
 .alert-card-warning {

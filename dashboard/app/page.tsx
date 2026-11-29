@@ -778,8 +778,9 @@ export default function Dashboard() {
             />
           </div>
 
-          {/* KPI Strip - positioned to not overlap with FleetBrief */}
-          <div className="pointer-events-auto absolute right-4 top-4 z-[1001]">
+          {/* Shared flow keeps the KPI row and brief from overlapping. */}
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-[1000] flex flex-col items-start gap-3">
+          <div className="pointer-events-auto w-full">
             <FleetKPIStrip 
               vehicles={displayVehicles} 
               streamLag={streamLag} 
@@ -787,11 +788,12 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(580px,calc(100%-420px))]">
+          <div className="pointer-events-auto w-full max-w-[1100px]">
             <FleetBrief brief={brief} onSelect={selectVehicle} />
           </div>
+          </div>
 
-          <div className="pointer-events-none absolute left-4 top-4 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+          <div className="pointer-events-none absolute left-4 bottom-20 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
             <div className="text-[#e6eaf0]">
               {view === "globe" ? "Globe view" : "Map view"}
             </div>
