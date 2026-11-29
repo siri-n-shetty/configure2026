@@ -48,11 +48,15 @@ temperature and the configured temperature bounds are demo-only.
 | `KAFKA_SECURITY_PROTOCOL` | Protocol from organisers; current project default `SASL_PLAINTEXT` |
 | `TEAM_PREFIX` | Assigned prefix, currently `git-configure_` |
 | `PROCESSOR_STATE_DB` | Absolute path on a persistent writable volume |
+| `PROCESSOR_GROUP_ID` | Optional override; defaults to `git-configure_condense-processor-v2` |
+| `KAFKA_AUTO_OFFSET_RESET` | Optional override; defaults to `latest` |
 | `API_STATE_DB` | Backend database path on a persistent writable volume |
 
-The Condense runner uses consumer group `git-configure_condense-processor`.
-The local runner uses `git-configure_processor`; do **not** run both together,
-as separate groups process the same input independently.
+The Condense runner uses consumer group `git-configure_condense-processor-v2`.
+The earlier v3 transform used `git-configure_condense-processor`, so stop v3
+before publishing this application or the two deployments will split partitions
+and duplicate outputs. The local runner uses `git-configure_processor`; do not
+run it together with the Condense application.
 
 ## Rules and routing
 

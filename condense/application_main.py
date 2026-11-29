@@ -16,19 +16,44 @@ except ImportError:  # standalone application_main.py with sibling module
     from coldchain import Engine
 
 
+REQUIRED_ENV = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_USERNAME", "KAFKA_PASSWORD")
+
+
+def log(message):
+    print(f"[coldchain] {message}", flush=True)
+
+
 def main():
+    missing = [name for name in REQUIRED_ENV if not os.getenv(name)]
+    if missing:
+        raise RuntimeError(
+            f"Missing required environment variables: {', '.join(missing)}"
+        )
+
     prefix = os.getenv("TEAM_PREFIX", "git-configure_")
+    group_id = os.getenv("PROCESSOR_GROUP_ID", f"{prefix}condense-processor-v2")
+    offset_reset = os.getenv("KAFKA_AUTO_OFFSET_RESET", "latest")
+    state_db = os.getenv(
+        "PROCESSOR_STATE_DB", "/app/state/coldchain_processor.sqlite3"
+    )
+    security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT")
+    bootstrap = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
+    username = os.environ["KAFKA_USERNAME"]
+
     config = dict(
-        bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "20.219.168.118:9093"),
-        security_protocol=os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT"),
+        bootstrap_servers=bootstrap,
+        security_protocol=security_protocol,
         sasl_mechanism="SCRAM-SHA-512",
-        sasl_plain_username=os.getenv("KAFKA_USERNAME", "git-configure"),
+        sasl_plain_username=username,
         sasl_plain_password=os.environ["KAFKA_PASSWORD"],
     )
-    engine = Engine(os.getenv("PROCESSOR_STATE_DB", "coldchain_processor.sqlite3"))
+
+    engine = Engine(state_db)
     consumer = KafkaConsumer(
-        f"{prefix}cold-chain.temperature", **config,
-        group_id=f"{prefix}condense-processor", auto_offset_reset="latest",
+        f"{prefix}cold-chain.temperature",
+        **config,
+        group_id=group_id,
+        auto_offset_reset=offset_reset,
         enable_auto_commit=False,
     )
     producer = KafkaProducer(**config)
@@ -40,20 +65,29 @@ def main():
 
     def deliver_pending():
         for event_id, outputs in engine.pending():
-            for kind, suffix in (("telemetry", "telemetry"), ("alert", "alerts"), ("evidence", "compliance")):
+            for kind, suffix in (
+                ("telemetry", "telemetry"),
+                ("alert", "alerts"),
+                ("evidence", "compliance"),
+            ):
                 payload = outputs[kind]
                 if payload:
                     producer.send(
-                        f"{prefix}cold-chain.{suffix}", key=payload["vehicle_id"].encode(),
+                        f"{prefix}cold-chain.{suffix}",
+                        key=payload["vehicle_id"].encode(),
                         value=json.dumps(payload).encode(),
                     ).get(timeout=30)
             engine.acknowledge(event_id)
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
+
+    log(
+        f"started prefix={prefix} group={group_id} offsets={offset_reset} "
+        f"db={state_db} protocol={security_protocol}"
+    )
     try:
         deliver_pending()
-        print("[coldchain] Event-time processor started")
         while running:
             # One record per poll keeps offset commits behind delivered outputs.
             batches = consumer.poll(timeout_ms=1000, max_records=1)
@@ -62,16 +96,24 @@ def main():
                     try:
                         engine.process(json.loads(message.value.decode()))
                     except (ValueError, UnicodeDecodeError) as exc:
-                        print(f"[coldchain] Rejected input at offset {message.offset}: {exc}")
-                    # Delivery failures exit without committing; pending outputs
-                    # are replayed with stable IDs after restart.
-                    deliver_pending()
-                    consumer.commit()
+                        log(f"rejected input at offset {message.offset}: {exc}")
+                    try:
+                        deliver_pending()
+                        consumer.commit()
+                    except Exception as exc:
+                        log(f"delivery failed at offset {message.offset}: {exc!r}")
+                        raise
+    except Exception as exc:
+        log(f"fatal error: {exc!r}")
+        raise
     finally:
-        producer.flush(timeout=30)
-        producer.close()
-        consumer.close()
-        engine.close()
+        try:
+            producer.flush(timeout=30)
+        finally:
+            producer.close()
+            consumer.close()
+            engine.close()
+            log("stopped")
 
 
 if __name__ == "__main__":

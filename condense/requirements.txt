@@ -1,1 +1,2 @@
-kafka-python==2.2.15
+kafka-python==2.0.2
+pytest==8.3.3
