@@ -26,8 +26,10 @@ load_dotenv()
 
 PREFIX = os.getenv("TEAM_PREFIX", "git-configure_")
 TRAIL_LIMIT = 64
-ROUTE_LIMIT = 400
+TRAIL_WINDOW_SECONDS = 900
+TRAIL_GAP_SECONDS = 120
 HISTORY_LIMIT = 120
+STALE_AFTER_SECONDS = 45
 
 # Accept both local simulator IDs (V003) and the official telematics numeric
 # IDs (for example 20101092). Freshness is enforced by event time, not ID shape.
@@ -39,11 +41,10 @@ state_lock = RLock()
 runtime = {"kafka_status": "waiting", "last_received_at": None, "last_error": None}
 store = None
 
-# Map state derived from telemetry only. No fleet, stop or depot is invented.
-trails: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
-stops_by_vehicle: dict[str, list] = {}
+# Map state derived from observed GPS only. No fleet, planned route, stop or
+# depot is invented, and stale points are discarded by event time.
+trail_records: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
 run_ids: dict[str, str] = {}
-network_state = {"depots": [], "route_source": "dynamic"}
 
 
 def safe_seconds(value) -> float:
@@ -55,7 +56,10 @@ def safe_seconds(value) -> float:
 
 def fresh(value) -> bool:
     seconds = safe_seconds(value)
-    return math.isfinite(seconds) and -5 <= time.time() - seconds <= 45
+    return (
+        math.isfinite(seconds)
+        and -5 <= time.time() - seconds <= STALE_AFTER_SECONDS
+    )
 
 
 def stream_status():
@@ -67,7 +71,7 @@ def stream_status():
     )
     if result["last_event_time"] is None:
         result["last_event_time"] = None
-    result["stale_after_seconds"] = 45
+    result["stale_after_seconds"] = STALE_AFTER_SECONDS
     result["telemetry_live"] = (
         result["kafka_status"] == "receiving"
         and fresh(result["last_received_at"])
@@ -91,118 +95,90 @@ def valid_position(lat, lon) -> bool:
     )
 
 
-def clean_points(value, limit: int) -> list:
-    if not isinstance(value, list):
-        return []
-    cleaned = []
-    for point in value:
-        if not isinstance(point, (list, tuple)) or len(point) < 2:
-            continue
-        if not valid_position(point[0], point[1]):
-            continue
-        item = [round(float(point[0]), 6), round(float(point[1]), 6)]
-        if len(point) > 2 and point[2] is not None:
-            item.append(str(point[2]))
-        cleaned.append(item)
-        if len(cleaned) >= limit:
-            break
-    return cleaned
-
-
-def clean_depots(value) -> list:
-    if not isinstance(value, list):
-        return []
-    depots = []
-    for depot in value:
-        if not isinstance(depot, dict):
-            continue
-        if not valid_position(depot.get("latitude"), depot.get("longitude")):
-            continue
-        depots.append(
-            {
-                "depot_id": depot.get("depot_id"),
-                "name": depot.get("name"),
-                "latitude": round(float(depot["latitude"]), 6),
-                "longitude": round(float(depot["longitude"]), 6),
-                "capacity_pallets": depot.get("capacity_pallets"),
-            }
-        )
-    return depots
-
-
 def valid_vehicle_payload(data) -> bool:
     vid = data.get("vehicle_id")
     return isinstance(vid, str) and bool(VALID_VEHICLE_ID.match(vid))
 
 
 def enrich_telemetry(data: dict) -> dict:
-    """Add map geometry from telemetry while rejecting implausible GPS."""
+    """Add an observed GPS trail while rejecting implausible and stale points."""
     vid = data["vehicle_id"]
     run_id = data.get("run_id")
     lat = data.get("latitude")
     lon = data.get("longitude")
+    event_seconds = safe_seconds(data.get("timestamp"))
+    if not math.isfinite(event_seconds):
+        event_seconds = time.time()
 
     with state_lock:
-        # A new simulator run generates new road geometry. Discard GPS points
-        # from the previous run so the trail cannot jump kilometres.
+        # A new simulator run generates new coordinates. Discard the previous
+        # run's breadcrumbs so the trail cannot mix two runs.
         if run_id and run_ids.get(vid) != run_id:
-            trails[vid].clear()
-            stops_by_vehicle.pop(vid, None)
-            network_state["depots"] = clean_depots(data.get("depots"))
+            trail_records[vid].clear()
             run_ids[vid] = run_id
 
+        records = trail_records[vid]
         point = None
         if valid_position(lat, lon):
             point = [round(float(lat), 6), round(float(lon), 6)]
-            trail = trails[vid]
-            if not trail or list(trail[-1]) != point:
-                trail.append(point)
-
-        route = clean_points(data.get("route"), ROUTE_LIMIT)
-        stops = clean_points(data.get("stops"), 32)
-        if stops:
-            stops_by_vehicle[vid] = stops
-        if data.get("depots") is not None:
-            network_state["depots"] = clean_depots(data.get("depots"))
-        if data.get("route_source"):
-            network_state["route_source"] = data["route_source"]
+            if records and event_seconds - records[-1][0] > TRAIL_GAP_SECONDS:
+                records.clear()
+            if records and list(records[-1][1:]) == point:
+                records[-1] = (event_seconds, point[0], point[1])
+            else:
+                records.append((event_seconds, point[0], point[1]))
+            while (
+                len(records) > 1
+                and event_seconds - records[0][0] > TRAIL_WINDOW_SECONDS
+            ):
+                records.popleft()
 
         if data.get("fleet_ids"):
             active_ids = set(data["fleet_ids"])
-            for stale in set(trails) - active_ids:
-                trails.pop(stale, None)
-                stops_by_vehicle.pop(stale, None)
+            for stale in set(trail_records) - active_ids:
+                trail_records.pop(stale, None)
                 run_ids.pop(stale, None)
 
         enriched = dict(data)
         enriched["latitude"] = point[0] if point else None
         enriched["longitude"] = point[1] if point else None
-        enriched["route"] = route
-        enriched["stops"] = stops
-        enriched["trail"] = list(trails[vid])
+        # Explicitly clear planned geometry so old persisted records cannot
+        # resurrect routes, stops or destinations on the dashboard.
+        enriched["route"] = []
+        enriched["stops"] = []
+        enriched["trail"] = [
+            [record[1], record[2]] for record in trail_records[vid]
+        ]
         enriched["run_id"] = run_id
         return enriched
 
 
 def current_network() -> dict:
-    with state_lock:
-        stops = []
-        for vid, vehicle_stops in stops_by_vehicle.items():
-            for index, point in enumerate(vehicle_stops):
-                stops.append(
-                    {
-                        "vehicle_id": vid,
-                        "stop_name": point[2] if len(point) > 2 else f"Stop {index + 1}",
-                        "latitude": point[0],
-                        "longitude": point[1],
-                        "stop_order": index + 1,
-                    }
-                )
-        return {
-            "depots": network_state["depots"],
-            "stops": stops,
-            "route_source": network_state["route_source"],
-        }
+    """Compatibility response: no planned routes, stops or depots are published."""
+    return {"depots": [], "stops": [], "route_source": "gps_trail"}
+
+
+def prune_stale_vehicles() -> list[str]:
+    if not store:
+        return []
+    try:
+        removed = store.prune_vehicles(time.time() - STALE_AFTER_SECONDS)
+    except Exception as exc:
+        print(f"[api] Stale vehicle cleanup failed: {exc}")
+        return []
+    if removed:
+        print(f"[api] Removed {len(removed)} stale vehicles")
+    return removed
+
+
+async def retention_loop():
+    while True:
+        await asyncio.sleep(STALE_AFTER_SECONDS)
+        removed = prune_stale_vehicles()
+        if removed:
+            await broadcast(
+                {"type": "vehicles_removed", "data": {"vehicle_ids": removed}}
+            )
 
 
 async def broadcast(event):
@@ -291,14 +267,21 @@ def kafka_thread(loop, stopping):
 async def lifespan(_app):
     global store
     store = Store(os.getenv("API_STATE_DB", str(Path(__file__).with_name("coldchain_api.sqlite3"))))
+    prune_stale_vehicles()
     with runtime_lock:
         runtime.update(kafka_status="waiting", last_received_at=None, last_error=None)
     stopping = Event()
     thread = Thread(target=kafka_thread, args=(asyncio.get_running_loop(), stopping), daemon=True)
     thread.start()
+    retention = asyncio.create_task(retention_loop())
     try:
         yield
     finally:
+        retention.cancel()
+        try:
+            await retention
+        except asyncio.CancelledError:
+            pass
         stopping.set()
         await asyncio.to_thread(thread.join, 10)
         if not thread.is_alive():

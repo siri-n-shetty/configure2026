@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Depot, ScheduledStop, Vehicle } from "../app/page";
+import type { Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
 
 type CesiumNS = any;
@@ -30,7 +30,6 @@ const CESIUM_JS = `${CESIUM_CDN}/Cesium.js`;
 const MAX_HEAT_CELLS = 400;
 const MAX_LOCAL_VEHICLES = 200;
 const MAX_PATH_POINTS = 80;
-const MAX_JUMP_DEGREES = 0.75;
 
 const CELL_SIZE: Record<Exclude<Lod, "local">, number> = {
   global: 12,
@@ -138,8 +137,8 @@ function validPosition(v: Vehicle | undefined): v is Vehicle {
   );
 }
 
-// Drop invalid points and reset the line at implausible jumps so stale GPS
-// points cannot draw lines around the globe.
+// Drop invalid points. The line connects only observed GPS samples; the API
+// removes stale vehicles and trail points before they reach the globe.
 function cleanPath(
   points: RawPathPoint[] | undefined,
   maxPoints = MAX_PATH_POINTS
@@ -157,15 +156,6 @@ function cleanPath(
       Math.abs(lon) > 180
     ) {
       continue;
-    }
-
-    const last = cleaned[cleaned.length - 1];
-    if (last) {
-      const jump = Math.max(
-        Math.abs(lat - last[0]),
-        Math.abs(lon - last[1])
-      );
-      if (jump > MAX_JUMP_DEGREES) cleaned.length = 0;
     }
 
     cleaned.push([lat, lon]);
@@ -195,8 +185,6 @@ function severityColor(Cesium: CesiumNS, severity: string) {
 
 interface GlobeMapProps {
   vehicles: Vehicle[];
-  depots?: Depot[];
-  stops?: ScheduledStop[];
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   focusNonce?: number;
@@ -209,15 +197,7 @@ export interface GlobeMapHandle {
 }
 
 const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
-  {
-    vehicles,
-    depots = [],
-    stops = [],
-    selectedVehicleId,
-    onSelect,
-    focusNonce,
-    active = true,
-  },
+  { vehicles, selectedVehicleId, onSelect, focusNonce, active = true },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -484,8 +464,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
   }, [ready]);
 
   // Count-based heat cells at global/regional zoom, individual vehicle markers
-  // at local zoom. The selected vehicle always keeps its marker, route and
-  // trail so both views behave the same way.
+  // at local zoom. The selected vehicle always keeps its marker and observed
+  // GPS trail so both views behave the same way.
   useEffect(() => {
     const Cesium = window.Cesium;
     const viewer = viewerRef.current;
@@ -575,47 +555,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
       entity.show = true;
     };
 
-    const upsertPoint = (
-      key: string,
-      lat: number,
-      lon: number,
-      color: CesiumNS,
-      pixelSize: number,
-      text: string
-    ) => {
-      seen.add(key);
-
-      let entity = entitiesRef.current.get(key);
-      if (!entity) {
-        entity = viewer.entities.add({
-          id: key,
-          position: Cesium.Cartesian3.fromDegrees(lon, lat, 140),
-          point: {
-            pixelSize,
-            color,
-            outlineColor: Cesium.Color.WHITE.withAlpha(0.85),
-            outlineWidth: 1,
-          },
-          label: {
-            text,
-            font: "600 10px sans-serif",
-            fillColor: Cesium.Color.WHITE,
-            outlineColor: Cesium.Color.BLACK,
-            outlineWidth: 3,
-            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-            pixelOffset: new Cesium.Cartesian2(0, -14),
-          },
-        });
-        entitiesRef.current.set(key, entity);
-      } else {
-        entity.position = Cesium.Cartesian3.fromDegrees(lon, lat, 140);
-        entity.point.pixelSize = pixelSize;
-        entity.point.color = color;
-        entity.label.text = text;
-      }
-      entity.show = true;
-    };
-
     if (lod === "local") {
       const buckets: Vehicle[][] = [[], [], [], [], [], []];
       for (const v of vehicles) {
@@ -630,48 +569,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
       );
       localVehicles.forEach((v) => upsertVehicle(v, false));
 
-      const selectedStops = new Set(
-        (vehicles.find(
-          (v) => v.vehicle_id === selectedVehicleId
-        )?.stops ?? []).map((s) => `${selectedVehicleId}:${s[2] ?? ""}`)
-      );
-
-      stops.forEach((stop) => {
-        if (
-          typeof stop.latitude !== "number" ||
-          typeof stop.longitude !== "number"
-        ) {
-          return;
-        }
-        const isSelected = selectedStops.has(
-          `${stop.vehicle_id}:${stop.stop_name}`
-        );
-        upsertPoint(
-          `stop:${stop.vehicle_id}:${stop.stop_order}`,
-          stop.latitude,
-          stop.longitude,
-          Cesium.Color.fromCssColorString("#38bdf8"),
-          isSelected ? 9 : 6,
-          isSelected ? stop.stop_name : ""
-        );
-      });
-
-      depots.forEach((depot) => {
-        if (
-          typeof depot.latitude !== "number" ||
-          typeof depot.longitude !== "number"
-        ) {
-          return;
-        }
-        upsertPoint(
-          `depot:${depot.depot_id}`,
-          depot.latitude,
-          depot.longitude,
-          Cesium.Color.fromCssColorString("#a855f7"),
-          11,
-          depot.name
-        );
-      });
     } else {
       containerRef.current?.setAttribute("data-local-vehicles", "0");
       const cellSize = CELL_SIZE[lod];
@@ -774,23 +671,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
       "data-selected-vehicles",
       selected ? "1" : "0"
     );
-    containerRef.current?.setAttribute("data-stops", String(stops.length));
-    containerRef.current?.setAttribute("data-depots", String(depots.length));
 
     if (validPosition(selected)) {
-      const route = cleanPath(selected.route, 400);
       const trail = cleanPath(selected.trail, 64);
-      containerRef.current?.setAttribute("data-route-points", String(route.length));
-      containerRef.current?.setAttribute("data-trail-points", String(trail.length));
+      containerRef.current?.setAttribute(
+        "data-trail-points",
+        String(trail.length)
+      );
 
       upsertVehicle(selected, true);
-      upsertPath(
-        "selected:route",
-        route,
-        Cesium.Color.fromCssColorString("#38bdf8"),
-        2,
-        true
-      );
       upsertPath(
         "selected:trail",
         trail,
@@ -799,7 +688,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
         false
       );
     } else {
-      containerRef.current?.setAttribute("data-route-points", "0");
       containerRef.current?.setAttribute("data-trail-points", "0");
     }
 
@@ -809,7 +697,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
         entitiesRef.current.delete(key);
       }
     });
-  }, [vehicles, depots, stops, ready, lod, selectedVehicleId]);
+  }, [vehicles, ready, lod, selectedVehicleId]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#030712]">

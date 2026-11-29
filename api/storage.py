@@ -109,6 +109,25 @@ class Store:
             rows = self.db.execute(query if limit is None else query + " LIMIT ?", () if limit is None else (limit,))
             return [json.loads(row[0]) for row in rows]
 
+    def prune_vehicles(self, cutoff_ts):
+        """Remove vehicles whose newest event is older than the freshness window."""
+        with self.lock, self.db:
+            stale = [
+                row[0]
+                for row in self.db.execute(
+                    "SELECT id FROM vehicles WHERE ts < ?", (cutoff_ts,)
+                )
+            ]
+            if not stale:
+                return []
+            self.db.executemany(
+                "DELETE FROM vehicles WHERE id=?", ((vid,) for vid in stale)
+            )
+            self.db.executemany(
+                "DELETE FROM history WHERE vehicle_id=?", ((vid,) for vid in stale)
+            )
+            return stale
+
     @staticmethod
     def _history_sample(vehicle_id, payload):
         """Return one persisted reading in the canonical telemetry shape.

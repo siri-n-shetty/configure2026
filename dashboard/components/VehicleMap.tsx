@@ -19,13 +19,7 @@ import {
   useMap,
 } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import type {
-  Depot,
-  RoutePoint,
-  ScheduledStop,
-  TrailPoint,
-  Vehicle,
-} from "../app/page";
+import type { TrailPoint, Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
 
 const SEVERITY_COLOR: Record<string, string> = {
@@ -60,7 +54,6 @@ const SEVERITY_RADIUS: Record<string, number> = {
 
 const MAX_MARKERS = 200;
 const MAX_PATH_POINTS = 400;
-const MAX_JUMP_DEGREES = 0.75;
 const CLUSTER_MIN_ZOOM = 13;
 
 const WEB_MERCATOR_METERS_PER_PIXEL = 156543.03392804097;
@@ -93,10 +86,10 @@ function validPosition(lat: unknown, lon: unknown): lat is number {
   );
 }
 
-// Drop invalid points and reset the line at implausible jumps so stale GPS
-// points cannot draw lines across the world.
+// Drop invalid points. The line connects only observed GPS samples; the API
+// removes stale vehicles and trail points before they reach the map.
 function cleanPath(
-  points: Array<RoutePoint | TrailPoint> | undefined,
+  points: TrailPoint[] | undefined,
   maxPoints = MAX_PATH_POINTS
 ): [number, number][] {
   const cleaned: [number, number][] = [];
@@ -106,17 +99,6 @@ function cleanPath(
     const lat = Number(point[0]);
     const lon = Number(point[1]);
     if (!validPosition(lat, lon)) continue;
-
-    const last = cleaned[cleaned.length - 1];
-    if (last) {
-      const jump = Math.max(
-        Math.abs(lat - last[0]),
-        Math.abs(lon - last[1])
-      );
-      if (jump > MAX_JUMP_DEGREES) {
-        cleaned.length = 0;
-      }
-    }
 
     cleaned.push([lat, lon]);
     if (cleaned.length >= maxPoints) break;
@@ -182,8 +164,6 @@ export interface VehicleMapHandle {
 
 interface VehicleMapProps {
   vehicles: Vehicle[];
-  depots?: Depot[];
-  stops?: ScheduledStop[];
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   focusNonce?: number;
@@ -191,14 +171,7 @@ interface VehicleMapProps {
 
 const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
   function VehicleMap(
-    {
-      vehicles,
-      depots = [],
-      stops = [],
-      selectedVehicleId,
-      onSelect,
-      focusNonce,
-    },
+    { vehicles, selectedVehicleId, onSelect, focusNonce },
     ref
   ) {
     const mapRef = useRef<LeafletMap | null>(null);
@@ -308,14 +281,11 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
       ? vehicles.find((v) => v.vehicle_id === selectedVehicleId)
       : undefined;
 
-    const path = useMemo(
+    const trail = useMemo(
       () =>
         selected && selected.vehicle_id === selectedVehicleId
-          ? {
-              route: cleanPath(selected.route),
-              trail: cleanPath(selected.trail, 64),
-            }
-          : { route: [], trail: [] },
+          ? cleanPath(selected.trail, 64)
+          : [],
       [selected, selectedVehicleId]
     );
 
@@ -411,21 +381,9 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
               </CircleMarker>
             ))}
 
-        {path.route.length > 1 && (
+        {trail.length > 1 && (
           <Polyline
-            positions={path.route}
-            pathOptions={{
-              color: "#38bdf8",
-              weight: 2,
-              opacity: 0.85,
-              dashArray: "6 5",
-              interactive: false,
-            }}
-          />
-        )}
-        {path.trail.length > 1 && (
-          <Polyline
-            positions={path.trail}
+            positions={trail}
             pathOptions={{
               color:
                 SEVERITY_COLOR[selected?.severity ?? "normal"] ?? "#22c55e",
@@ -434,40 +392,6 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
               interactive: false,
             }}
           />
-        )}
-        {depots.map((depot) =>
-          validPosition(depot.latitude, depot.longitude) ? (
-            <CircleMarker
-              key={depot.depot_id}
-              center={[depot.latitude, depot.longitude]}
-              radius={7}
-              pathOptions={{
-                color: "#c084fc",
-                weight: 2,
-                fillColor: "#7e22ce",
-                fillOpacity: 0.9,
-              }}
-            >
-              <Popup>{depot.name}</Popup>
-            </CircleMarker>
-          ) : null
-        )}
-        {stops.map((stop, index) =>
-          validPosition(stop.latitude, stop.longitude) ? (
-            <CircleMarker
-              key={`${stop.vehicle_id}-${stop.stop_order ?? index}`}
-              center={[stop.latitude, stop.longitude]}
-              radius={5}
-              pathOptions={{
-                color: "#38bdf8",
-                weight: 1,
-                fillColor: "#0ea5e9",
-                fillOpacity: 0.8,
-              }}
-            >
-              <Popup>{stop.stop_name}</Popup>
-            </CircleMarker>
-          ) : null
         )}
       </MapContainer>
     );

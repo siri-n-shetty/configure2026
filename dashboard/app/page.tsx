@@ -16,8 +16,6 @@ import type { MapView } from "../lib/mapView";
 
 type MapProps = {
   vehicles: Vehicle[];
-  depots?: Depot[];
-  stops?: ScheduledStop[];
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   focusNonce?: number;
@@ -65,7 +63,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, MapProps>(function GlobeMap(
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export type RoutePoint = [number, number, string?];
 export type TrailPoint = [number, number];
 
 export interface Incident {
@@ -117,8 +114,6 @@ export interface Vehicle {
   rule_version?: string;
   incident?: Incident | null;
   speed_kmh?: number | null;
-  route?: RoutePoint[];
-  stops?: RoutePoint[];
   trail?: TrailPoint[];
   last_updated: string | null;
   run_id?: string;
@@ -130,28 +125,6 @@ export interface TempReading {
   severity: string;
   doorOpen: boolean | null;
   rate: number;
-}
-
-export interface Depot {
-  depot_id: string;
-  name: string;
-  latitude: number;
-  longitude: number;
-  capacity_pallets?: number;
-}
-
-export interface ScheduledStop {
-  vehicle_id: string;
-  stop_name: string;
-  latitude: number;
-  longitude: number;
-  stop_order: number;
-}
-
-export interface NetworkData {
-  depots: Depot[];
-  stops: ScheduledStop[];
-  route_source: string;
 }
 
 export interface Alert {
@@ -392,11 +365,6 @@ export default function Dashboard() {
   const [compliance, setCompliance] = useState<ComplianceDoc[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});
-  const [network, setNetwork] = useState<NetworkData>({
-    depots: [],
-    stops: [],
-    route_source: "loading",
-  });
   const [connected, setConnected] = useState(false);
   const [view, setView] = useState<"globe" | "map">("globe");
   const globeMapRef = useRef<GlobeMapHandle>(null);
@@ -424,16 +392,14 @@ export default function Dashboard() {
       fetchJson<Alert[]>("/api/alerts"),
       fetchJson<ComplianceDoc[]>("/api/compliance"),
       fetchJson<Record<string, TelemetrySample[]>>("/api/history"),
-      fetchJson<NetworkData>("/api/network"),
     ])
-      .then(([vs, ins, as, cs, hist, net]) => {
+      .then(([vs, ins, as, cs, hist]) => {
         if (!active) return;
         setVehicles(vs);
         setIncidents(ins);
         setAlerts(as);
         setCompliance(cs);
         setHistory(hist);
-        setNetwork(net);
       })
       .catch(() => {
         // SSE snapshot is still available if REST is temporarily unavailable.
@@ -461,14 +427,12 @@ export default function Dashboard() {
           compliance: ComplianceDoc[];
           history?: Record<string, TelemetrySample[]>;
           temp_history?: Record<string, TelemetrySample[]>;
-          network?: NetworkData;
         };
         setVehicles(snap.vehicles ?? []);
         setIncidents(snap.incidents ?? []);
         setAlerts(snap.alerts ?? []);
         setCompliance(snap.compliance ?? []);
         setHistory(snap.history ?? snap.temp_history ?? {});
-        if (snap.network) setNetwork(snap.network);
         return;
       }
 
@@ -503,6 +467,19 @@ export default function Dashboard() {
             [v.vehicle_id]: [...base, sample].slice(-120),
           };
         });
+        return;
+      }
+
+      if (event.type === "vehicles_removed") {
+        const removed = new Set(
+          (event.data as { vehicle_ids?: string[] }).vehicle_ids ?? []
+        );
+        if (removed.size) {
+          setVehicles((prev) => prev.filter((v) => !removed.has(v.vehicle_id)));
+          setSelectedVehicleId((current) =>
+            current && removed.has(current) ? null : current
+          );
+        }
         return;
       }
 
@@ -650,8 +627,6 @@ export default function Dashboard() {
             <GlobeMap
               ref={globeMapRef}
               vehicles={vehicles}
-              depots={network.depots}
-              stops={network.stops}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               focusNonce={focusNonce}
@@ -667,8 +642,6 @@ export default function Dashboard() {
             <VehicleMap
               ref={flatMapRef}
               vehicles={vehicles}
-              depots={network.depots}
-              stops={network.stops}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               focusNonce={focusNonce}
@@ -682,37 +655,20 @@ export default function Dashboard() {
             <div className="mt-0.5 text-gray-500">
               {view === "globe"
                 ? `${vehicles.length} vehicles · zoom in to reveal vehicles`
-                : `${vehicles.length} vehicles · select one for its route`}
+                : `${vehicles.length} vehicles · select one for its GPS trail`}
             </div>
           </div>
 
           <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[10px] text-gray-400">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="flex items-center gap-1.5">
-                <span className="w-4 border-t-2 border-dashed border-sky-400" />
-                planned route
-              </span>
-              <span className="flex items-center gap-1.5">
                 <span className="w-4 border-t-2 border-green-400" />
-                GPS trail
+                observed GPS trail
               </span>
-              {network.stops.length > 0 && (
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-sky-400" />
-                  stop
-                </span>
-              )}
-              {network.depots.length > 0 && (
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-purple-400" />
-                  depot
-                </span>
-              )}
             </div>
             <div className="mt-1 text-gray-500">
-              {view === "globe"
-                ? `Cluster labels show vehicle count · affected count when non-zero · routes: ${network.route_source}`
-                : `Clusters when zoomed out · routes: ${network.route_source}`}
+              Select a vehicle to trail its recent positions. No planned route or
+              destination is shown because the live feed does not include one.
             </div>
           </div>
 

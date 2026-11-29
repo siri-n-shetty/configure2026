@@ -8,7 +8,7 @@ Use this as a narration/run-of-show when recording. Keep the video to about 4:30
 | 0:25–0:55 | Simulator terminal starting | “The simulator generates the fleet, internal waypoints and closed OSRM loops at startup. Temperature, door and GPS events are synthetic and published to our team-prefixed Kafka topics.” Show the startup lines and the first events arriving. |
 | 0:55–1:35 | Condense transform logs / topics | “Condense processes temperature in event time. It tracks hot and cold excursions separately, confirms recovery only after contiguous fresh readings, and marks suspected causes as unconfirmed.” Show output telemetry, alerts and compliance topics. |
 | 1:35–2:15 | Globe first load | “The dashboard opens on a satellite globe with count-based clusters. No camera fly-to and no operator name or briefing strip. Zoom in to reveal individual vehicles.” Show zoom and cluster-to-marker transition. |
-| 2:15–2:50 | Select a vehicle | “Selecting a vehicle draws only that vehicle’s dashed planned road route and solid GPS trail, which keeps the view readable at fleet scale.” Show the selected panel and route/trail legend. |
+| 2:15–2:50 | Select a vehicle | “Selecting a vehicle draws only that vehicle’s observed GPS trail, which keeps the view readable at fleet scale. The live feed has no planned route or destination, so none is invented.” Show the selected panel and GPS-trail legend. |
 | 2:50–3:25 | Mode switch | “Switching to 2D keeps the same centre and zoom — it behaves like a theme change, not a navigation.” Switch to 2D and back. |
 | 3:25–4:00 | Alert and incident | “At the scripted failure, the alert appears in the feed. Clicking it selects the vehicle and re-centres the active map. The Incidents tab shows the open incident state and timeline.” Show the predicted/active breach and detail panel chart. |
 | 4:00–4:30 | History and docs | “The History tab combines API telemetry, alerts and evidence for one vehicle. The Docs tab explains metric definitions. Everything shown here comes from persisted API state.” |
@@ -16,7 +16,7 @@ Use this as a narration/run-of-show when recording. Keep the video to about 4:30
 
 ## What to disclose verbally
 
-- Vehicle IDs, temperatures, routes, door events and bounds are simulated demo values.
+- Vehicle IDs, temperatures, internal waypoints, door events and bounds are simulated demo values. The map shows observed GPS trails only, not planned routes or destinations.
 - Suspected causes are unconfirmed observations, not diagnoses.
 - Imagery comes from ArcGIS World Imagery and OpenStreetMap; CesiumJS is loaded from jsDelivr. No Cesium ion token is used.
 - The pipeline runs on Condense; the local processor is only a fallback for development.

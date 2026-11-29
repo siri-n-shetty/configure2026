@@ -205,6 +205,50 @@ class PersistenceTests(unittest.TestCase):
         store.close()
         engine.close()
 
+    def test_stale_vehicles_and_their_history_are_pruned(self):
+        store = Store(self.api_path)
+        store.ingest("telemetry", reading(0), iso(BASE))
+        store.ingest("telemetry", reading(5, vehicle_id="FRESH"), iso(BASE + 5))
+        self.assertEqual(
+            [v["vehicle_id"] for v in store.records("vehicles")],
+            ["FRESH", "TEST-7"],
+        )
+        self.assertEqual(store.prune_vehicles(BASE + 2), ["TEST-7"])
+        self.assertEqual(
+            [v["vehicle_id"] for v in store.records("vehicles")], ["FRESH"]
+        )
+        self.assertNotIn("TEST-7", store.temp_history())
+        self.assertIn("FRESH", store.temp_history())
+        store.close()
+
+    def test_enrichment_publishes_only_observed_gps_trail(self):
+        import api.main as api
+
+        with api.state_lock:
+            api.trail_records.clear()
+            api.run_ids.clear()
+        try:
+            enriched = api.enrich_telemetry({
+                "vehicle_id": "GPS-7",
+                "timestamp": iso(BASE),
+                "latitude": 10.1234567,
+                "longitude": 20.7654321,
+                "route": [[1, 2], [3, 4]],
+                "stops": [[5, 6]],
+                "depots": [{"latitude": 7, "longitude": 8}],
+            })
+            self.assertEqual(enriched["route"], [])
+            self.assertEqual(enriched["stops"], [])
+            self.assertEqual(enriched["trail"], [[10.123457, 20.765432]])
+            self.assertEqual(
+                api.current_network(),
+                {"depots": [], "stops": [], "route_source": "gps_trail"},
+            )
+        finally:
+            with api.state_lock:
+                api.trail_records.clear()
+                api.run_ids.clear()
+
     def test_missing_timestamp_not_silently_replaced_with_receive_time(self):
         store = Store(self.api_path)
         with self.assertRaises(ValueError):

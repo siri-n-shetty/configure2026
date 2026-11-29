@@ -70,7 +70,7 @@ Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.e
 - **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle panel. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
 - **Sidebar** — Fleet, Alerts, History and Docs are fixed-width tabs with a shared scroll area, so new alerts cannot resize the page. Every fleet row has a **History →** shortcut. The History tab lets you pick any vehicle and shows its API telemetry samples, alerts and compliance records in one timeline; the picker itself does not move the map. The Docs tab has an **Export CSV** action for the current compliance evidence, including an empty export when no records have arrived yet.
 - **Selected vehicle** — the compact panel shows current temperature, setpoint, deviation, rate, speed and severity, with a **Details & chart →** action. The detail panel adds event-time temperature history, allowed-range shading, door intervals, suspected cause, incident duration and telemetry freshness.
-- **Routes** — every vehicle gets a fresh, randomly generated sequence of internal waypoints at simulator startup; OSRM turns each sequence into a closed road loop, with a straight fallback if the service is offline. Only vehicles, route geometry and route source are published to the API. No stops or depots are invented: the map renders stop/depot markers only if the API explicitly supplies them. To keep the map readable at fleet scale, only the selected vehicle draws paths: dashed cyan = planned road route, solid severity colour = recent GPS trail. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Stale IDs and implausible GPS points are filtered by the API.
+- **GPS trails** — the map draws only the selected vehicle's observed breadcrumb trail in the current severity colour. The line connects the samples supplied by the feed; it does not claim the physical road path between distant readings. The official telematics feed does not publish planned routes, stops or destinations, so the API clears those fields explicitly and the UI does not invent them. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Invalid GPS points, large time gaps and vehicles whose newest event is older than 45 seconds are discarded, so stale IDs and old breadcrumbs cannot linger on the map.
 
 ### Reading the metrics
 
@@ -136,7 +136,7 @@ cd dashboard && npm install
 
 Follow `condense/setup.md`. The deployable Kafka application is `condense/application_main.py` **plus `condense/coldchain.py`** and `condense/requirements.txt`. The YAML is a conceptual design, not an importable deployment or a description of the current runtime.
 
-The previously deployed custom transform for the dashboard demo was `coldchain-processor` (`ColdChain Processor v3`, version `v3`, one replica). Published versions are immutable; deploy a new version instead of overwriting v3.
+The deployed custom transform for the dashboard demo is `coldchain-processor` (`ColdChain Processor v6`, version `v6`, one replica). Published versions are immutable; deploy a new version instead of overwriting an existing one.
 
 ### 5. Start services (four terminals)
 
@@ -207,8 +207,8 @@ API health: http://localhost:8000/health
 
 ## Limitations and next steps
 
-- The dedicated simulator uses synthetic London waypoints. Telematics input retains its original GPS; it does not carry depot/stop schedules. Real deployments need licensed cargo-temperature sensors rather than engine-temperature mapping.
-- Stop/depot markers are rendered only when the API explicitly supplies them.
+- The dedicated simulator generates internal waypoints for movement, but the dashboard never draws planned routes or destination markers. Telematics input retains its original GPS; neither source publishes depot/stop schedules. Real deployments need licensed cargo-temperature sensors rather than engine-temperature mapping.
+- The API persists only fresh vehicles (45-second event-time window) and prunes their history when they go stale. Incidents, alerts and compliance evidence remain durable for the demo.
 - Compliance documents are written to Kafka; a production system would archive them to object storage and generate signed PDFs.
 - The YAML is a conceptual design only; deploy the Python application with its shared module and a persistent volume using the platform's supported application mechanism.
 - Weather API enrichment (ambient temperature) is not yet wired — would improve root-cause accuracy for summer/winter scenarios.
