@@ -545,6 +545,30 @@ export default function AlertFeed({
               only. Planned routes, stops, depots and cargo limits are not
               published.
             </p>
+            <div className="mt-3 border-t ui-hairline pt-2">
+              <div className="ui-kicker mb-1">Value classes</div>
+              <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                <span>Received</span>
+                <span>
+                  vehicle ID, timestamp, GPS, speed, RPM, engine temperature,
+                  fuel, ignition, tyre pressure, context severity and metrics
+                </span>
+                <span>Derived</span>
+                <span>
+                  attention rank, warning trend, observed-area baseline,
+                  driver-behaviour warning density and zone dwell time
+                </span>
+                <span>Not received</span>
+                <span>
+                  cargo temperature, setpoint, door state, refrigeration state,
+                  planned route, stops and depots — not displayed or claimed
+                </span>
+              </div>
+            </div>
+            <p className="mt-2">
+              The Fleet Brief ranks vehicles needing attention and shows the
+              received or derived evidence behind each conclusion.
+            </p>
             {Object.keys(contexts).length === 0 && (
               <p className="mt-2">No context records received yet.</p>
             )}

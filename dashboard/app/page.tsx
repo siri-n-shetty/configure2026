@@ -8,7 +8,9 @@ import {
 } from "react";
 import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
+import FleetBrief from "../components/FleetBrief";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
+import type { Brief, AttentionItem } from "../lib/brief";
 import { canShowAllNormal, isFresh, mergeLatest } from "../lib/status";
 import { displayReceivedVehicle } from "../lib/received";
 import type { GlobeMapHandle } from "../components/GlobeMap";
@@ -349,6 +351,7 @@ export default function Dashboard() {
   const [streamStatus, setStreamStatus] = useState<{
     kafka_status: string; last_received_at: string | null; last_event_time: string | null;
   } | null>(null);
+  const [brief, setBrief] = useState<Brief | null>(null);
   const snapshotSeen = useRef(false);
   const [view, setView] = useState<"globe" | "map">("globe");
   const globeMapRef = useRef<GlobeMapHandle>(null);
@@ -396,6 +399,28 @@ export default function Dashboard() {
 
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Decision brief is derived server-side and polled separately. A missing
+  // endpoint simply leaves the brief in its waiting state.
+  useEffect(() => {
+    let active = true;
+    const loadBrief = async () => {
+      try {
+        const response = await fetch(`${API_URL}/api/brief`);
+        if (!response.ok) return;
+        const data = (await response.json()) as Brief;
+        if (active) setBrief(data);
+      } catch {
+        // Keep the last good brief if the decision endpoint is unavailable.
+      }
+    };
+    loadBrief();
+    const timer = setInterval(loadBrief, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -528,6 +553,8 @@ export default function Dashboard() {
   const selectedVehicle = displayVehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
+  const selectedDecision: AttentionItem | null =
+    brief?.attention_ranking.find((row) => row.vehicle_id === selectedVehicleId) ?? null;
   const detailHistory = toTempReadings(history[selectedVehicleId ?? ""] ?? []);
 
   const selectVehicle = (vehicleId: string) => {
@@ -645,6 +672,10 @@ export default function Dashboard() {
             />
           </div>
 
+          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(860px,calc(100%-2rem))]">
+            <FleetBrief brief={brief} onSelect={selectVehicle} />
+          </div>
+
           <div className="pointer-events-none absolute left-4 top-4 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
             <div className="text-[#e6eaf0]">
               {view === "globe" ? "Globe view" : "Map view"}
@@ -689,6 +720,7 @@ export default function Dashboard() {
           vehicle={selectedVehicle}
           history={detailHistory}
           contexts={contexts[selectedVehicleId ?? ""] ?? {}}
+          decision={selectedDecision}
           onClose={() => setDetailsOpen(false)}
         />
       )}

@@ -60,6 +60,7 @@ The current generator emits five vehicles, but the application has no fixed flee
 - **Warnings** — vehicle-health, driver-behaviour and geofence context raise a yellow attention state only when a published rule threshold is crossed. Logistics is informational and always green. `live` describes freshness, not safety certification.
 - **Events** — Alerts is a live-only operations feed of fresh warning observations. Recovery, nominal, stale and superseded observations remain in History. No cargo breach, incident or compliance evidence is inferred from received fields.
 - **History** — a durable SQLite audit trail of received telemetry and context events. Stale trucks remain Unknown rather than being removed; audit and chart history survive refresh and restart.
+- **Fleet Brief** — a ranked decision layer derived from received telemetry and context. It shows maintenance attention, warning frequency trends, observed-area baselines, driver-behaviour warning density per vehicle slot and observed zone dwell time. Each conclusion carries a received/derived evidence trace and never claims a cargo, setpoint, door, refrigeration, route, stop or depot value that was not received.
 
 ### Dashboard views
 
@@ -78,6 +79,11 @@ The current generator emits five vehicles, but the application has no fixed flee
 | Context streams | Latest health, driver-safety, shipment count/priority and observed GPS-cell observations from the Condense Data Simulators. |
 | Alerts | Fresh current warnings only. Nominal, stale and superseded records stay in History. |
 | History | Durable received telemetry and context events with an All-vehicles selector. |
+| Attention rank | Derived level from fresh received rules and context warnings; not breakdown prediction. |
+| Warning trend | Derived count of warning observations in time buckets from the audit trail. |
+| Observed area | Derived comparison against previously received samples in the same GPS grid cell; not a planned route. |
+| Driver-behaviour density | Derived warnings per received-speed-derived kilometre per vehicle slot; not a driver identity or road-type claim. |
+| Zone dwell | Derived duration between received geofence enter/exit events; not an authorisation or schedule claim. |
 | Incidents / Docs | No cargo incidents or compliance evidence are generated from the received streams. |
 
 ---

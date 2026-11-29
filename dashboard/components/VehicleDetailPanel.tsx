@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Vehicle, TempReading, VehicleContext } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
 import { isFresh } from "../lib/status";
+import type { AttentionItem } from "../lib/brief";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
@@ -17,6 +18,7 @@ interface Props {
   vehicle: Vehicle;
   history: TempReading[];
   contexts?: Record<string, VehicleContext>;
+  decision?: AttentionItem | null;
   onClose: () => void;
 }
 
@@ -73,7 +75,7 @@ function Row({ label, value, valueClass }: { label: string; value: React.ReactNo
   );
 }
 
-export default function VehicleDetailPanel({ vehicle: v, history, contexts = {}, onClose }: Props) {
+export default function VehicleDetailPanel({ vehicle: v, history, contexts = {}, decision, onClose }: Props) {
   // Tick every second so duration + freshness stay live
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -130,6 +132,30 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
             ×
           </button>
         </div>
+
+        {decision && (
+          <div className="border-b ui-hairline px-5 py-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="ui-kicker">Why this conclusion?</div>
+              <div className="text-[10px] ui-muted">
+                {decision.level} · {decision.reasons.length} observations
+              </div>
+            </div>
+            <div className="mt-2 space-y-1.5">
+              {decision.reasons.map((reason, index) => (
+                <div key={`${reason.label}:${index}`} className="text-[11px] leading-relaxed">
+                  <span className="font-mono ui-muted">{index + 1}.</span>{" "}
+                  <span className="text-[#c7ced8]">{reason.label}</span>
+                  {reason.detail && <span className="ui-muted"> — {reason.detail}</span>}
+                  <div className="pl-5 text-[10px] ui-muted">
+                    {reason.derived ? "derived" : "received"} · {reason.source}
+                    {reason.timestamp ? ` · ${reason.timestamp.slice(0, 16)}` : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* ── Stats ───────────────────────────────────────────────────── */}
         <div className="px-5 pt-3 pb-1">

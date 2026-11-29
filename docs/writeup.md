@@ -12,6 +12,7 @@ ColdChain Intelligence is a real-time pipeline and dashboard built during the 48
 - A second Condense transform, **ColdChain Context v7**, consumes the four context streams. It joins each asset pool to the five active fleet IDs by trailing-number index, preserves the original source asset ID, and emits tagged context into the existing `alerts` topic. Vehicle-health, driver-behaviour and geofence rules emit yellow warnings on published thresholds; logistics is informational.
 - A FastAPI service consumes the raw `temperature` topic and only context-tagged `alerts`. It normalizes received fields, derives observed GPS trails, prunes vehicles after 45 seconds, and persists telemetry and context events in SQLite. Generated cargo outputs from the unchanged v6 processor are ignored.
 - A Next.js dashboard shows a satellite 3D globe and a 2D map with shared selection. The selected panel labels engine temperature correctly and exposes the received metrics and context cards. Alerts shows only fresh current warnings; History is the persistent audit trail with an All-vehicles selector. No cargo incident or compliance evidence is inferred.
+- A server-derived **Fleet Brief** turns those events into conclusions: maintenance attention ranking, warning frequency trend, observed-area baselines, driver-behaviour warning density per vehicle slot and observed zone dwell time. Each conclusion lists received or derived evidence. The ranking is an attention aid, not breakdown prediction.
 
 ## How Condense is used
 
@@ -38,6 +39,7 @@ Condense hosts the Kafka backbone and the context transform. The API reads throu
 - Engine temperature is not a cargo sensor. No validated pharmaceutical limits or certified compliance claims are made.
 - Yellow means a received rule threshold was crossed; green means no warning rule was crossed, not that a vehicle is certified safe. `live` is freshness only.
 - The simulator's internal waypoints are not shown as planned routes or destinations.
+- Fleet Brief comparisons are only as strong as the received session history; area baselines require repeated observations and are labelled as derived.
 - SQLite is suitable for a single-replica demo. A production deployment would need a shared store and an explicit retention policy.
 - Weather enrichment and real calibrated cargo sensors are out of scope for this build.
 
