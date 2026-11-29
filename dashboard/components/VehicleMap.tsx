@@ -332,9 +332,12 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
         zoom={5}
         zoomControl={false}
         preferCanvas
-        fadeAnimation={false}
-        zoomAnimation={false}
-        markerZoomAnimation={false}
+        zoomSnap={0.25}
+        zoomDelta={0.5}
+        wheelPxPerZoomLevel={120}
+        fadeAnimation
+        zoomAnimation
+        markerZoomAnimation
         className="h-full w-full bg-[#0b1220]"
       >
         <TileLayer
