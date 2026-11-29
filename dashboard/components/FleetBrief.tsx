@@ -66,7 +66,10 @@ function Delta({ value }: { value: number | null }) {
 export default function FleetBrief({ brief, onSelect }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const attention = attentionCount(brief);
-  const ranking = brief?.attention_ranking.slice(0, 5) ?? [];
+  // Only show vehicles that need attention (REVIEW or WATCH), not STALE or NOMINAL
+  const ranking = (brief?.attention_ranking ?? [])
+    .filter((row) => row.level === "REVIEW" || row.level === "WATCH")
+    .slice(0, 5);
   const trend = [...(brief?.warning_trend ?? [])]
     .sort((a, b) => a.bucket.localeCompare(b.bucket))
     .slice(-8);
@@ -127,11 +130,13 @@ export default function FleetBrief({ brief, onSelect }: Props) {
             <div className="col-span-1">
               <div className="flex items-center gap-2 mb-3">
                 <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
-                  Attention Ranking
+                  Needs Attention
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 text-[10px] font-bold">
-                  TOP {ranking.length}
-                </span>
+                {ranking.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px] font-bold">
+                    {ranking.length} VEHICLES
+                  </span>
+                )}
               </div>
               {ranking.length ? (
                 <div className="space-y-2">
@@ -140,32 +145,30 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                       key={row.vehicle_id}
                       type="button"
                       onClick={() => onSelect(row.vehicle_id)}
-                      className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-all hover:scale-[1.02] hover:shadow-md ${LEVEL_BG[row.level] ?? "bg-gray-500/10 border-gray-500/30"}`}
+                      className={`flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-all hover:scale-[1.02] hover:shadow-md ${LEVEL_BG[row.level] ?? "bg-gray-500/10 border-gray-500/30"}`}
                       title={`Open ${row.vehicle_id} details`}
                     >
-                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-black/30 flex items-center justify-center text-xs font-bold text-gray-400">
+                      <span className="flex-shrink-0 w-7 h-7 rounded-full bg-amber-500/30 flex items-center justify-center text-sm font-bold text-amber-400">
                         {index + 1}
                       </span>
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-white truncate">
-                            {row.vehicle_id}
-                          </span>
-                          <span
-                            className="text-xs font-bold px-1.5 py-0.5 rounded"
-                            style={{
-                              color: LEVEL_COLOR[row.level] ?? "#6b7280",
-                              background: `${LEVEL_COLOR[row.level] ?? "#6b7280"}20`
-                            }}
-                          >
-                            {LEVEL_ICON[row.level]} {row.level}
-                          </span>
+                        <div className="text-base font-bold text-white mb-0.5">
+                          {row.vehicle_id}
                         </div>
+                        <span
+                          className="text-xs font-bold px-2 py-0.5 rounded inline-flex items-center gap-1"
+                          style={{
+                            color: LEVEL_COLOR[row.level] ?? "#6b7280",
+                            background: `${LEVEL_COLOR[row.level] ?? "#6b7280"}25`
+                          }}
+                        >
+                          {LEVEL_ICON[row.level]} {row.level}
+                        </span>
                       </div>
                       {row.metrics.engine_temp_c != null && (
                         <span
-                          className="font-mono text-lg font-bold"
-                          style={{ color: row.metrics.engine_temp_c > 100 ? "#f59e0b" : "#c7ced8" }}
+                          className="font-mono text-xl font-bold flex-shrink-0"
+                          style={{ color: row.metrics.engine_temp_c > 100 ? "#f59e0b" : "#22c55e" }}
                         >
                           {numberText(row.metrics.engine_temp_c, "°C")}
                         </span>
@@ -174,8 +177,10 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                   ))}
                 </div>
               ) : (
-                <div className="rounded-lg border border-dashed border-gray-700 p-4 text-center text-sm text-gray-500">
-                  No vehicles ranked yet
+                <div className="rounded-lg border border-green-500/30 bg-green-500/10 p-4 text-center">
+                  <div className="text-2xl mb-2">✓</div>
+                  <div className="text-sm font-medium text-green-400">All vehicles OK</div>
+                  <div className="text-xs text-gray-500 mt-1">No immediate attention needed</div>
                 </div>
               )}
             </div>
