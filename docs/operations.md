@@ -6,6 +6,34 @@ limits, or show generated cold-chain incidents/reports as current evidence.
 Legacy cargo-processing helpers remain in Git for the original exercise, but
 their output is excluded from this view.
 
+## Fleet Brief endpoint
+
+`GET /api/brief` returns a derived attention summary for the UI:
+
+- **attention_ranking**: vehicles sorted by REVIEW/WATCH/NOMINAL/STALE level
+- **warning_trend**: 5-minute bucket counts of warning-severity context events
+- **observed_area_baselines**: peer median comparisons using the zone_observations table
+- **driver_behavior_density**: warnings per estimated km, per vehicle slot
+- **geofence_dwell**: matched enter/exit pairs from observed grid transitions
+- **provenance**: basis explanation, received fields, derived fields
+
+The endpoint uses a 30-minute lookback window and 45-second freshness threshold.
+Area baselines require at least 5 samples from at least 2 distinct peer vehicles.
+All derived values are labelled; no invented cargo or route data appears.
+
+## Zone observations
+
+The `zone_observations` table stores one row per received telemetry event with:
+
+- `vehicle_id`, `timestamp`, `run_id` (primary key)
+- `cell_id`: 0.02° floor-based grid cell (matches context geofence rules)
+- `engine_temp_c`, `speed_kmh`, `rpm`, `fuel_level_pct`, `tire_pressure_psi`
+- `severity`, `source` (always `received_telematics`)
+
+This table supports area baseline calculations without scanning full history.
+Rows from different simulator runs are kept separate; only the current run's
+observations contribute to statistics for active vehicles.
+
 ## Current warnings and history
 
 Fleet attention and Alerts use the same fresh context observations. One current
@@ -38,6 +66,17 @@ Recovery is bounded by Kafka retention and availability, requires one context
 replica, and does not provide exactly-once delivery or indefinite history. A
 first deployment has no checkpoints yet; in-memory state from before checkpoint
 support cannot be recovered automatically. The JSON file remains a local cache.
+
+## Simulator vehicle IDs
+
+The received-data simulator uses numeric IDs `20101090`–`20101094` by default
+(5 vehicles). Set `VEHICLE_ID_BASE` to change the starting ID and `FLEET_SIZE`
+to change the count. Each simulator run generates a unique `run_id` and includes
+`fleet_ids` in every telemetry event.
+
+The API uses `run_id` to reset GPS trails when a new simulator run starts and
+`fleet_ids` to clean up stale trail state. These fields are preserved through
+normalization and stored in zone_observations for per-run statistics.
 
 ## Deployment
 
