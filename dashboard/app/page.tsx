@@ -778,8 +778,8 @@ export default function Dashboard() {
             />
           </div>
 
-          {/* KPI Strip */}
-          <div className="pointer-events-auto absolute right-4 top-4 z-[1000]">
+          {/* KPI Strip - positioned to not overlap with FleetBrief */}
+          <div className="pointer-events-auto absolute right-4 top-4 z-[1001]">
             <FleetKPIStrip 
               vehicles={displayVehicles} 
               streamLag={streamLag} 
@@ -787,7 +787,7 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(720px,calc(100%-2rem))]">
+          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(580px,calc(100%-420px))]">
             <FleetBrief brief={brief} onSelect={selectVehicle} />
           </div>
 
