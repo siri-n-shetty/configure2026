@@ -21,11 +21,8 @@ interface ChartPoint {
   severity: string;
 }
 
-const SEVERITY_COLOR: Record<string, string> = {
-  warning: "#eab308",
-  normal: "#60a5fa",
-  unknown: "#9ca3af",
-};
+const WARNING_COLOR = "#d4a72c";
+const LINE_COLOR = "#7aa7c7";
 
 function buildData(history: TempReading[]): ChartPoint[] {
   return history.map((r, i) => ({
@@ -58,9 +55,9 @@ function TransitionDot(props: any) {
     <circle
       cx={cx}
       cy={cy}
-      r={4}
-      fill={SEVERITY_COLOR.warning}
-      stroke="#111827"
+      r={3}
+      fill={WARNING_COLOR}
+      stroke="#0d1218"
       strokeWidth={2}
     />
   );
@@ -69,7 +66,7 @@ function TransitionDot(props: any) {
 export default function TemperatureChart({ history }: Props) {
   if (history.length === 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-sm text-gray-500">
+      <div className="flex h-48 items-center justify-center text-xs text-[#5f6a78]">
         Collecting received data…
       </div>
     );
@@ -85,26 +82,26 @@ export default function TemperatureChart({ history }: Props) {
 
   return (
     <div>
-      <div className="mb-1 text-[10px] text-gray-500">
+      <div className="mb-1 text-[10px] text-[#5f6a78]">
         Received engine temperature · no cargo setpoint or allowed range
       </div>
       <ResponsiveContainer width="100%" height={220}>
         <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" vertical={false} />
+          <CartesianGrid strokeDasharray="3 3" stroke="#171e27" vertical={false} />
           <XAxis
             dataKey="ts"
             type="number"
             scale="time"
             domain={["dataMin", "dataMax"]}
             tickFormatter={fmtTime}
-            tick={{ fontSize: 10, fill: "#6b7280" }}
+            tick={{ fontSize: 10, fill: "#5f6a78" }}
             tickLine={false}
-            axisLine={{ stroke: "#374151" }}
+            axisLine={{ stroke: "#202832" }}
             tickCount={5}
           />
           <YAxis
             domain={[observedMin - pad, observedMax + pad]}
-            tick={{ fontSize: 10, fill: "#6b7280" }}
+            tick={{ fontSize: 10, fill: "#5f6a78" }}
             tickLine={false}
             axisLine={false}
             tickFormatter={(v: number) => `${v.toFixed(0)}°`}
@@ -112,10 +109,11 @@ export default function TemperatureChart({ history }: Props) {
           />
           <Tooltip
             contentStyle={{
-              background: "#111827",
-              border: "1px solid #374151",
-              fontSize: 12,
+              background: "#111820",
+              border: "1px solid #202832",
+              fontSize: 11,
               borderRadius: 6,
+              color: "#e6eaf0",
             }}
             labelFormatter={(value) => fmtTime(Number(value))}
             formatter={(value) => [
@@ -126,13 +124,13 @@ export default function TemperatureChart({ history }: Props) {
           <Line
             type="linear"
             dataKey="engineTemp"
-            stroke="#60a5fa"
-            strokeWidth={2}
+            stroke={LINE_COLOR}
+            strokeWidth={1.5}
             dot={(props) => {
               const { key, ...dotProps } = props as { key?: string | number };
               return <TransitionDot key={key} {...dotProps} />;
             }}
-            activeDot={{ r: 4, fill: "#60a5fa" }}
+            activeDot={{ r: 3, fill: LINE_COLOR }}
             connectNulls={false}
             isAnimationActive={false}
           />

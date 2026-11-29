@@ -5,26 +5,106 @@
 :root {
   --font-sans: "Space Grotesk";
   --font-mono: "Space Mono";
+
+  --bg: #080b10;
+  --panel: #0d1218;
+  --panel-raised: #111820;
+  --line: #202832;
+  --line-soft: #171e27;
+  --text: #e6eaf0;
+  --muted: #8b95a3;
+  --subtle: #5f6a78;
+  --warning: #d4a72c;
+  --normal: #4f9e78;
 }
 
-html, body, #__next {
+html,
+body,
+#__next {
   height: 100%;
   margin: 0;
   padding: 0;
 }
 
 body {
-  background: #030712;
-  color: #f9fafb;
+  background: var(--bg);
+  color: var(--text);
   font-family: var(--font-sans), "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  font-feature-settings: "ss01" on, "ss02" on;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Small shared primitives keep the dashboard quiet and consistent. */
+.ui-panel {
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.ui-raised {
+  border: 1px solid var(--line);
+  background: var(--panel-raised);
+}
+
+.ui-button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.3rem 0.625rem;
+  font-size: 11px;
+  line-height: 1.25rem;
+  color: var(--muted);
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.ui-button:hover {
+  color: var(--text);
+  border-color: #39434f;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ui-button-active {
+  color: var(--text);
+  border-color: #39434f;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ui-kicker {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.ui-muted {
+  color: var(--muted);
+}
+
+.ui-hairline {
+  border-color: var(--line-soft);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2a323d;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4451;
 }
 
 /* Leaflet container fix inside Next.js */
 .leaflet-container {
   width: 100%;
   height: 100%;
-  background: #1e293b;
+  background: #11161d;
 }
 
 /* Cesium globe sizing inside the flex layout */
@@ -36,18 +116,18 @@ body {
 }
 
 .cesium-viewer-bottom {
-  background: rgba(3, 7, 18, 0.6);
+  background: rgba(8, 11, 16, 0.55);
   border-radius: 4px;
 }
 
 .cesium-widget-credits,
 .cesium-credit-lightbox-overlay {
   font-size: 10px;
-  color: #9ca3af;
+  color: var(--muted);
 }
 
 .cesium-widget-credits a {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 /* The demo uses ArcGIS tiles directly, not Cesium ion. Hide Cesium's ion
@@ -64,22 +144,11 @@ body {
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
-  color: #f8fafc !important;
+  color: var(--text) !important;
   font-size: 10px !important;
-  font-weight: 700 !important;
-  text-shadow: 0 1px 2px #000;
+  font-weight: 500 !important;
 }
 
 .fleet-cluster-tooltip::before {
   display: none !important;
-}
-
-/* Pulsing animation for active breach markers */
-@keyframes breach-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50%       { opacity: 0.6; transform: scale(1.3); }
-}
-
-.breach-pulse {
-  animation: breach-pulse 1.2s ease-in-out infinite;
 }

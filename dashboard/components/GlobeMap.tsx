@@ -38,9 +38,9 @@ const CELL_SIZE: Record<Exclude<Lod, "local">, number> = {
 };
 
 const SEVERITY_COLOR: Record<string, string> = {
-  warning: "#eab308",
-  unknown: "#9ca3af",
-  normal: "#22c55e",
+  warning: "#d4a72c",
+  unknown: "#8b95a3",
+  normal: "#4f9e78",
 };
 
 const SEVERITY_RANK: Record<string, number> = {
@@ -108,12 +108,12 @@ function loadCesium(): Promise<CesiumNS> {
 function heatColor(Cesium: CesiumNS, count: number) {
   const hex =
     count >= 20
-      ? "#ef4444"
+      ? "#93a3b2"
       : count >= 8
-        ? "#f97316"
+        ? "#718493"
         : count >= 3
-          ? "#eab308"
-          : "#22d3ee";
+          ? "#526273"
+          : "#3a4653";
   return Cesium.Color.fromCssColorString(hex);
 }
 
@@ -723,25 +723,25 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
   }, [vehicles, ready, lod, selectedVehicleId]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#030712]">
+    <div className="relative h-full w-full overflow-hidden bg-[#080b10]">
       <div ref={containerRef} data-map="globe" className="absolute inset-0" />
-      <div className="pointer-events-none absolute bottom-1 right-2 z-[5] text-[9px] text-gray-500">
+      <div className="pointer-events-none absolute bottom-2 right-3 z-[5] text-[9px] text-[#5f6a78]">
         Imagery © Esri, Maxar, Earthstar Geographics
       </div>
 
       {!ready && !error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
-          <div className="rounded-full border border-cyan-400/30 bg-gray-950/70 px-4 py-2 text-xs text-cyan-200 backdrop-blur">
-            Loading satellite globe…
+          <div className="ui-panel rounded-md px-3 py-2 text-[11px] ui-muted">
+            Loading globe…
           </div>
         </div>
       )}
 
       {error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
-          <div className="max-w-sm rounded-xl border border-red-800 bg-gray-950/90 p-5 text-center text-sm text-red-200">
+          <div className="ui-panel max-w-sm rounded-md p-5 text-center text-xs ui-muted">
             3D globe unavailable: {error}
-            <div className="mt-2 text-xs text-gray-400">
+            <div className="mt-2 text-[11px] text-[#5f6a78]">
               Use 2D view for the live map.
             </div>
           </div>

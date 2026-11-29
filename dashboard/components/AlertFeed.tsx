@@ -18,15 +18,15 @@ import {
 } from "../lib/context";
 
 const SEVERITY_COLOR: Record<string, string> = {
-  normal: "#22c55e",
-  warning: "#eab308",
-  unknown: "#9ca3af",
+  normal: "#4f9e78",
+  warning: "#d4a72c",
+  unknown: "#8b95a3",
 };
 
 const SEVERITY_BG: Record<string, string> = {
-  normal: "bg-green-900/30 border-green-800",
-  warning: "bg-yellow-900/30 border-yellow-800",
-  unknown: "bg-gray-800 border-gray-700",
+  normal: "border-[#202832] bg-transparent",
+  warning: "border-[#202832] bg-transparent",
+  unknown: "border-[#202832] bg-transparent",
 };
 
 const SEV_LABEL: Record<string, string> = {
@@ -91,14 +91,12 @@ function FleetRow({
   onSelect?: (vehicleId: string) => void;
   onHistory?: (vehicleId: string) => void;
 }) {
-  const color = SEVERITY_COLOR[vehicle.severity] ?? "#9ca3af";
+  const color = SEVERITY_COLOR[vehicle.severity] ?? "#8b95a3";
 
   return (
     <div
-      className={`w-full rounded-lg border p-2.5 ${
-        selected
-          ? "border-cyan-500 bg-cyan-500/10"
-          : "border-gray-700 bg-gray-800/40"
+      className={`rounded-md border-l-2 py-2 pl-3 pr-1 ${
+        selected ? "border-l-[#8b95a3] bg-white/[0.03]" : "border-l-transparent"
       }`}
     >
       <button
@@ -109,33 +107,29 @@ function FleetRow({
       >
         <span className="flex min-w-0 items-center gap-2">
           <span
-            className="h-2 w-2 shrink-0 rounded-full"
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
             style={{ background: color }}
           />
-          <span className="truncate text-sm font-semibold text-white">
+          <span className="truncate text-xs font-medium text-[#e6eaf0]">
             {vehicle.vehicle_name}
           </span>
         </span>
-        <span className="shrink-0 font-mono text-xs" style={{ color }}>
+        <span className="shrink-0 font-mono text-xs text-[#c7ced8]">
           {(vehicle.engine_temp_c ?? vehicle.temperature_celsius)?.toFixed(1) ?? "—"}°C
         </span>
       </button>
 
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-gray-700/60 pt-2 text-[10px]">
-        <span className="truncate text-gray-500">
-          {vehicle.vehicle_id} · received telematics
-        </span>
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] ui-muted">
+        <span className="truncate">{vehicle.vehicle_id} · received telematics</span>
         <span className="flex shrink-0 items-center gap-2">
-          <span style={{ color }}>
-            {SEV_LABEL[vehicle.severity] ?? "Unknown / stale"}
-          </span>
+          <span>{SEV_LABEL[vehicle.severity] ?? "Unknown / stale"}</span>
           <button
             type="button"
             onClick={() => onHistory?.(vehicle.vehicle_id)}
-            className="rounded border border-gray-700 px-1.5 py-0.5 text-gray-400 hover:border-cyan-600 hover:text-cyan-300"
+            className="text-[#8b95a3] hover:text-[#e6eaf0]"
             title={`Open history for ${vehicle.vehicle_name}`}
           >
-            History →
+            History
           </button>
         </span>
       </div>
@@ -150,73 +144,59 @@ function AlertCard({
   alert: Alert;
   onSelect?: (vehicleId: string) => void;
 }) {
-  const color = SEVERITY_COLOR[alert.severity] ?? "#eab308";
-  const bg = SEVERITY_BG[alert.severity] ?? "bg-gray-800 border-gray-700";
+  const color = SEVERITY_COLOR[alert.severity] ?? "#8b95a3";
+  const bg = SEVERITY_BG[alert.severity] ?? "border-[#202832] bg-transparent";
 
   return (
     <button
       type="button"
       onClick={() => onSelect?.(alert.vehicle_id)}
-      className={`w-full p-3 rounded-lg border ${bg} space-y-1.5 text-left transition-colors hover:brightness-125`}
+      className={`w-full rounded-md border ${bg} px-3 py-2.5 text-left transition-colors hover:border-[#39434f]`}
       title="Select vehicle and centre map"
     >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-bold uppercase" style={{ color }}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-wide ui-muted">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
           {SEV_LABEL[alert.severity] ?? alert.severity}
         </span>
-        <span className="text-xs text-gray-500">{relativeTime(alert.timestamp)}</span>
+        <span className="text-[10px] ui-muted">{relativeTime(alert.timestamp)}</span>
       </div>
 
-      <div className="text-sm font-semibold">{alert.vehicle_name}</div>
-      <div className="text-xs text-gray-400">Received datastream</div>
+      <div className="mt-1.5 text-xs font-medium text-[#e6eaf0]">{alert.vehicle_name}</div>
 
       {alert.context_kind && (
-        <div className="text-[10px] text-cyan-300">
+        <div className="mt-0.5 text-[10px] ui-muted">
           {CONTEXT_KIND_LABEL[alert.context_kind] ?? alert.context_kind.replace(/_/g, " ")} ·{" "}
           {alert.source_asset_id ?? "Condense simulator"}
         </div>
       )}
 
-      <p className="text-xs text-gray-300 leading-relaxed">{alert.message}</p>
+      <p className="mt-1.5 text-xs leading-relaxed ui-muted">{alert.message}</p>
     </button>
   );
 }
 
 function HistoryCard({ item }: { item: HistoryItem }) {
-  const color = SEVERITY_COLOR[item.severity ?? ""] ?? "#9ca3af";
-  const kindColor =
-    item.kind === "alert"
-      ? "text-yellow-400"
-      : item.kind === "context"
-        ? "text-blue-300"
-        : "text-cyan-400";
-
   return (
-    <div className="rounded-lg border border-gray-700 bg-gray-800/40 p-2.5">
+    <div className="border-b ui-hairline py-2.5 last:border-0">
       <div className="flex items-center justify-between gap-2">
-        <span className={`text-[10px] font-bold tracking-wide ${kindColor}`}>
-          {item.badge}
-        </span>
-        <span className="shrink-0 text-[10px] text-gray-500" title={item.timestamp ?? ""}>
+        <span className="ui-kicker">{item.badge}</span>
+        <span className="shrink-0 text-[10px] ui-muted" title={item.timestamp ?? ""}>
           {formatTime(item.timestamp)} · {relativeTime(item.timestamp)}
         </span>
       </div>
       <div className="mt-1 flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-white">
-          {item.vehicleName && (
-            <span className="text-cyan-300">{item.vehicleName} · </span>
-          )}
+        <span className="text-xs text-[#e6eaf0]">
+          {item.vehicleName && <span className="ui-muted">{item.vehicleName} · </span>}
           {item.title}
         </span>
         {item.temperature != null && (
-          <span className="shrink-0 font-mono text-xs" style={{ color }}>
+          <span className="shrink-0 font-mono text-xs text-[#c7ced8]">
             {item.temperature.toFixed(1)}°C
           </span>
         )}
       </div>
-      <div className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
-        {item.detail}
-      </div>
+      <div className="mt-0.5 text-[11px] leading-relaxed ui-muted">{item.detail}</div>
     </div>
   );
 }
@@ -416,10 +396,9 @@ export default function AlertFeed({
     key: TabKey;
     label: string;
     count?: number;
-    color?: string;
   }> = [
     { key: "fleet", label: "Fleet", count: vehicles.length },
-    { key: "alerts", label: "Alerts", count: liveAlerts.length, color: "bg-yellow-700" },
+    { key: "alerts", label: "Alerts", count: liveAlerts.length },
     { key: "incidents", label: "Incidents" },
     { key: "history", label: "History" },
     { key: "docs", label: "Docs" },
@@ -427,30 +406,20 @@ export default function AlertFeed({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 border-b border-gray-800">
+      <div className="flex shrink-0 border-b ui-hairline px-2">
         {tabs.map((item) => (
           <button
             key={item.key}
             onClick={() => setTab(item.key)}
-            className={`relative flex min-w-0 flex-1 flex-col items-center justify-center py-2 text-[10px] font-semibold transition-colors ${
-              tab === item.key ? "text-white" : "text-gray-500 hover:text-gray-300"
+            className={`relative min-w-0 flex-1 py-2.5 text-[11px] transition-colors ${
+              tab === item.key ? "text-[#e6eaf0]" : "text-[#5f6a78] hover:text-[#c7ced8]"
             }`}
             title={item.label}
           >
-            <span className="w-full truncate text-center">{item.label}</span>
-            <span className="mt-0.5 flex h-4 items-center justify-center">
-              {!!item.count && (
-                <span
-                  className={`rounded-full px-1.5 text-[10px] leading-4 text-white ${
-                    item.color ?? "bg-gray-700"
-                  }`}
-                >
-                  {item.count}
-                </span>
-              )}
-            </span>
+            {item.label}
+            {!!item.count && <span className="ml-1 font-mono text-[10px] ui-muted">{item.count}</span>}
             {tab === item.key && (
-              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500" />
+              <span className="absolute bottom-0 left-2 right-2 h-px bg-[#8b95a3]" />
             )}
           </button>
         ))}
@@ -458,18 +427,18 @@ export default function AlertFeed({
 
       <div
         ref={scrollRef}
-        className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3"
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3"
         style={{ overflowAnchor: "none" }}
       >
         {tab === "fleet" && (
           <>
             {canShowAllNormal && (
-              <div className="rounded-md border border-green-800 bg-green-900/20 p-2 text-center text-[11px] text-green-300">
+              <div className="rounded-md border ui-hairline px-2 py-1.5 text-center text-[11px] ui-muted">
                 All vehicles nominal
               </div>
             )}
             {vehicles.length === 0 && (
-              <p className="py-8 text-center text-xs text-gray-500">
+              <p className="py-8 text-center text-xs ui-muted">
                 Waiting for vehicles…
               </p>
             )}
@@ -490,12 +459,12 @@ export default function AlertFeed({
 
         {tab === "alerts" && (
           <>
-            <p className="text-[10px] leading-relaxed text-gray-500">
+            <p className="text-[10px] leading-relaxed ui-muted">
               Live warnings from received datastream fields only. Nominal and
               superseded observations stay in History.
             </p>
             {liveAlerts.length === 0 && (
-              <p className="text-gray-500 text-xs text-center py-8">No live warnings</p>
+              <p className="py-8 text-center text-xs ui-muted">No live warnings</p>
             )}
             {liveAlerts.map((a, i) => (
               <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} />
@@ -504,16 +473,14 @@ export default function AlertFeed({
         )}
 
         {tab === "incidents" && (
-          <div className="space-y-3 rounded-lg border border-gray-700 bg-gray-800/40 p-3 text-xs leading-relaxed text-gray-400">
-            <div className="text-[10px] font-bold tracking-widest text-yellow-300">
-              NO INFERRED INCIDENTS
-            </div>
+          <div className="rounded-md border ui-hairline p-3 text-xs leading-relaxed ui-muted">
+            <div className="ui-kicker mb-2">No inferred incidents</div>
             <p>
               The received datastream contains no cargo temperature, setpoint,
               door state or refrigeration state, so this dashboard does not
               create cargo incidents or compliance evidence.
             </p>
-            <p>
+            <p className="mt-2">
               Generated outputs from the deployed processor v6 remain available
               for the original exercise but are intentionally not consumed here.
               Context warnings are shown in Alerts and retained in History.
@@ -523,18 +490,16 @@ export default function AlertFeed({
 
         {tab === "history" && (
           <>
-            <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-gray-800 bg-gray-900 px-3 py-2">
+            <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-1 border-b ui-hairline bg-[#0d1218] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold tracking-widest text-cyan-300">
-                  AUDIT TRAIL
-                </span>
+                <span className="ui-kicker">Audit trail</span>
                 <button
                   type="button"
                   disabled={!historyVehicleId || historyVehicleId === ALL_HISTORY}
                   onClick={() =>
                     historyVehicleId !== ALL_HISTORY && onSelect?.(historyVehicleId)
                   }
-                  className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] text-gray-400 hover:border-cyan-600 hover:text-cyan-300 disabled:opacity-40"
+                  className="text-[10px] text-[#8b95a3] hover:text-[#e6eaf0] disabled:opacity-40"
                   title="Centre the active map on this vehicle"
                 >
                   Centre →
@@ -543,7 +508,7 @@ export default function AlertFeed({
               <select
                 value={historyVehicleId}
                 onChange={(e) => setHistoryVehicleId(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-gray-700 bg-gray-800 px-2 py-1.5 text-xs text-white"
+                className="ui-raised mt-1.5 w-full rounded-md px-2 py-1.5 text-xs text-[#e6eaf0]"
                 aria-label="Vehicle history selector"
               >
                 <option value={ALL_HISTORY}>All vehicles · {audit.length} events</option>
@@ -553,13 +518,13 @@ export default function AlertFeed({
                   </option>
                 ))}
               </select>
-              <div className="mt-1 text-[10px] text-gray-500">
+              <div className="mt-1 text-[10px] ui-muted">
                 Received telemetry and context · showing {historyItems.length} of {historyTotal}
               </div>
             </div>
 
             {historyItems.length === 0 && (
-              <p className="py-8 text-center text-xs text-gray-500">
+              <p className="py-8 text-center text-xs ui-muted">
                 Waiting for persisted events…
               </p>
             )}
@@ -570,29 +535,27 @@ export default function AlertFeed({
         )}
 
         {tab === "docs" && (
-          <div className="space-y-3 rounded-lg border border-gray-700 bg-gray-800/40 p-3 text-xs leading-relaxed text-gray-400">
-            <div className="text-[10px] font-bold tracking-widest text-cyan-300">
-              DATA PROVENANCE
-            </div>
+          <div className="rounded-md border ui-hairline p-3 text-xs leading-relaxed ui-muted">
+            <div className="ui-kicker mb-2">Data provenance</div>
             <p>
               Engine temperature, speed, RPM, fuel, ignition, tyre pressure and
               observed GPS come from the official telematics topic. Engine
               temperature is not a cargo sensor.
             </p>
-            <p>
+            <p className="mt-2">
               {CONTEXT_KIND_ORDER.map((kind) => CONTEXT_KIND_LABEL[kind]).join(" · ")}{" "}
               come from separate Condense Data Simulator streams. Assets are
               index-mapped by trailing number for this demo; original source IDs
               remain visible and no shared physical identity is claimed.
             </p>
-            <p>
+            <p className="mt-2">
               Yellow means a received rule threshold was crossed. Green means no
               warning rule was crossed. <code>live</code> describes freshness
               only. Planned routes, stops, depots and cargo limits are not
               published.
             </p>
             {Object.keys(contexts).length === 0 && (
-              <p className="text-gray-500">No context records received yet.</p>
+              <p className="mt-2">No context records received yet.</p>
             )}
           </div>
         )}

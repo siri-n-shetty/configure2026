@@ -23,10 +23,12 @@ import type { TrailPoint, Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
 
 const SEVERITY_COLOR: Record<string, string> = {
-  warning: "#eab308",
-  unknown: "#9ca3af",
-  normal: "#22c55e",
+  warning: "#d4a72c",
+  unknown: "#8b95a3",
+  normal: "#4f9e78",
 };
+
+const TRAIL_COLOR = "#7aa7c7";
 
 const SEVERITY_RANK: Record<string, number> = {
   warning: 0,
@@ -319,11 +321,11 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
         fadeAnimation
         zoomAnimation
         markerZoomAnimation
-        className="h-full w-full bg-[#0b1220]"
+        className="h-full w-full bg-[#080b10]"
       >
         <TileLayer
-          attribution="&copy; OpenStreetMap contributors"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution="&copy; OpenStreetMap contributors &copy; CARTO"
+          url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
         />
         <MapController
           vehicles={vehicles}
@@ -338,10 +340,10 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
                 center={[cluster.latitude, cluster.longitude]}
                 radius={Math.min(28, 12 + Math.sqrt(cluster.vehicles.length) * 3)}
                 pathOptions={{
-                  color: "#22d3ee",
-                  weight: 2,
-                  fillColor: "#0891b2",
-                  fillOpacity: 0.55,
+                  color: "#718493",
+                  weight: 1.5,
+                  fillColor: "#3a4653",
+                  fillOpacity: 0.7,
                 }}
                 eventHandlers={{
                   click: () => {
@@ -357,7 +359,7 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
                     <div className="font-semibold">
                       {cluster.vehicles.length} vehicles
                     </div>
-                    <div className="text-gray-300">
+                    <div className="text-[#8b95a3]">
                       {cluster.affected} affected
                     </div>
                   </div>
@@ -373,9 +375,9 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
                   (v.vehicle_id === selectedVehicleId ? 4 : 0)
                 }
                 pathOptions={{
-                  color: v.vehicle_id === selectedVehicleId ? "#ffffff" : "#0b1220",
-                  weight: v.vehicle_id === selectedVehicleId ? 3 : 1.5,
-                  fillColor: SEVERITY_COLOR[v.severity] ?? "#9ca3af",
+                  color: v.vehicle_id === selectedVehicleId ? "#e6eaf0" : "#080b10",
+                  weight: v.vehicle_id === selectedVehicleId ? 2 : 1,
+                  fillColor: SEVERITY_COLOR[v.severity] ?? "#8b95a3",
                   fillOpacity: 0.95,
                 }}
                 eventHandlers={{ click: () => onSelect?.(v.vehicle_id) }}
@@ -385,7 +387,7 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
                     <div className="font-semibold">{v.vehicle_name}</div>
                     <div>
                       {(v.engine_temp_c ?? v.temperature_celsius)?.toFixed(1) ?? "—"}°C{" "}
-                      <span className="text-gray-500">engine</span>
+                      <span className="text-[#5f6a78]">engine</span>
                     </div>
                     <div>{severityLabel(v.severity)}</div>
                   </div>
@@ -398,10 +400,9 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
             key={`trail-${index}`}
             positions={segment}
             pathOptions={{
-              color:
-                SEVERITY_COLOR[selected?.severity ?? "normal"] ?? "#22c55e",
-              weight: 3,
-              opacity: 0.95,
+              color: TRAIL_COLOR,
+              weight: 2,
+              opacity: 0.7,
               interactive: false,
             }}
           />

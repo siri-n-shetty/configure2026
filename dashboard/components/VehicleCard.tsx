@@ -11,52 +11,41 @@ export default function VehicleCard({ vehicle: v, onClick }: { vehicle: Vehicle;
         : "normal";
   const color =
     state === "warning"
-      ? "text-yellow-400"
+      ? "#d4a72c"
       : state === "unknown"
-        ? "text-gray-400"
-        : "text-green-400";
-  const border =
-    state === "warning"
-      ? "border-yellow-500"
-      : state === "unknown"
-        ? "border-gray-700"
-        : "border-green-800";
-  const stateLabel =
-    state === "warning"
-      ? "⚠ Attention"
-      : state === "unknown"
-        ? "Unknown / stale"
-        : "✓ Nominal";
+        ? "#8b95a3"
+        : "#4f9e78";
   const engineTemp = v.engine_temp_c ?? v.temperature_celsius;
 
   return (
     <div
       onClick={onClick}
-      className={`min-w-[12rem] max-w-[12rem] p-3 rounded-xl border-2 bg-gray-800/80 flex flex-col gap-1 shrink-0 ${border} ${onClick ? "cursor-pointer hover:bg-gray-700/80" : ""} transition-all duration-500`}
+      className={`min-w-[11rem] max-w-[11rem] rounded-lg border ui-hairline bg-[#0d1218] p-2.5 ${
+        onClick ? "cursor-pointer hover:border-[#39434f]" : ""
+      }`}
     >
-      <div className="text-xs font-bold text-white truncate">{v.vehicle_name}</div>
-      <div className="text-[10px] text-gray-500">Received telematics</div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs font-medium text-[#e6eaf0]">{v.vehicle_name}</span>
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} />
+      </div>
+      <div className="ui-kicker mt-1">Received telematics</div>
 
-      <div className={`text-2xl font-mono font-bold leading-tight ${color}`}>
+      <div className="mt-2 font-mono text-xl text-[#e6eaf0]" style={{ color }}>
         {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
       </div>
-      <div className="text-[10px] text-gray-500">engine temperature</div>
+      <div className="text-[10px] ui-muted">engine temperature</div>
 
-      <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] text-gray-500">
+      <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-0.5 border-t ui-hairline pt-2 text-[10px] ui-muted">
         <span>Speed</span>
-        <span className="text-right font-mono text-gray-300">
+        <span className="text-right font-mono text-[#c7ced8]">
           {v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
         </span>
         <span>Fuel</span>
-        <span className="text-right font-mono text-gray-300">
+        <span className="text-right font-mono text-[#c7ced8]">
           {v.fuel_level_pct != null ? `${v.fuel_level_pct.toFixed(0)}%` : "—"}
         </span>
         <span>Ignition</span>
-        <span className="text-right capitalize text-gray-300">{v.ignition ?? "—"}</span>
-      </div>
-
-      <div className={`text-xs font-bold mt-0.5 ${color}`}>
-        {stateLabel}
+        <span className="text-right capitalize text-[#c7ced8]">{v.ignition ?? "—"}</span>
       </div>
     </div>
   );

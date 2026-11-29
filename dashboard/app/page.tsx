@@ -206,44 +206,42 @@ function MetricGuide() {
     <div className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="h-6 w-6 rounded-full border border-gray-700 bg-gray-800 text-xs text-gray-300 hover:bg-gray-700"
+        className="ui-button h-6 w-6 rounded-full p-0 text-center"
         aria-label="Metric definitions"
       >
         ?
       </button>
       {open && (
-        <div className="absolute right-0 top-8 z-50 w-[min(22rem,85vw)] rounded-xl border border-gray-700 bg-gray-900/95 p-4 text-xs leading-relaxed text-gray-300 shadow-2xl">
-          <div className="mb-2 text-[10px] font-bold tracking-widest text-cyan-300">
-            HOW TO READ THIS
-          </div>
-          <dl className="space-y-2.5">
+        <div className="ui-panel absolute right-0 top-8 z-50 w-[min(22rem,85vw)] rounded-lg p-4 text-xs leading-relaxed ui-muted">
+          <div className="ui-kicker mb-3">How to read this</div>
+          <dl className="space-y-3">
             <div>
-              <dt className="font-semibold text-white">Engine temperature</dt>
-              <dd>
+              <dt className="font-medium text-[#e6eaf0]">Engine temperature</dt>
+              <dd className="mt-0.5">
                 The received <code>engineTemp</code> field from the official
                 telematics stream. It is not a cargo sensor and no setpoint is
                 inferred.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">Health attention</dt>
-              <dd>
+              <dt className="font-medium text-[#e6eaf0]">Health attention</dt>
+              <dd className="mt-0.5">
                 A warning is raised only when a received vehicle-health or
                 driver-behaviour metric crosses the published rule threshold.
                 Nominal means no rule was crossed, not that a fault is impossible.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">Context streams</dt>
-              <dd>
+              <dt className="font-medium text-[#e6eaf0]">Context streams</dt>
+              <dd className="mt-0.5">
                 Vehicle health, driver safety, shipment counts and observed GPS
                 cells come from the Condense Data Simulator. No route, stop,
                 depot or cargo profile is invented.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-white">History</dt>
-              <dd>
+              <dt className="font-medium text-[#e6eaf0]">History</dt>
+              <dd className="mt-0.5">
                 Durable received telemetry and context observations. Generated
                 cargo-excursion records from earlier processor versions are not
                 shown as current evidence.
@@ -269,10 +267,10 @@ function SelectedVehiclePanel({
 }) {
   const color =
     vehicle.severity === "warning"
-      ? "#eab308"
+      ? "#d4a72c"
       : vehicle.severity === "unknown"
-        ? "#9ca3af"
-        : "#22c55e";
+        ? "#8b95a3"
+        : "#4f9e78";
   const stateLabel =
     vehicle.severity === "warning"
       ? "Attention"
@@ -283,55 +281,50 @@ function SelectedVehiclePanel({
   const coolantTemp = contexts["vehicle-health"]?.metrics?.coolant_temp_c;
 
   return (
-    <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl">
+    <div className="ui-panel absolute right-4 top-4 z-[1100] w-56 rounded-lg p-3 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-white">{vehicle.vehicle_name}</span>
+        <span className="font-medium text-[#e6eaf0]">{vehicle.vehicle_name}</span>
         <button
           onClick={onClose}
-          className="text-gray-500 hover:text-white"
+          className="text-[#5f6a78] hover:text-[#e6eaf0]"
           aria-label="Close vehicle details"
         >
           ×
         </button>
       </div>
-      <div className="mt-1 text-[11px] text-gray-500">Received telematics</div>
+      <div className="ui-kicker mt-1">Received telematics</div>
 
       <div className="mt-3 grid grid-cols-2 gap-y-2">
-        <span className="text-gray-500">Engine</span>
-        <span className="text-right font-mono font-semibold" style={{ color }}>
+        <span className="ui-muted">Engine</span>
+        <span className="text-right font-mono text-[#e6eaf0]" style={{ color }}>
           {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
         </span>
 
-        <span className="text-gray-500">Coolant</span>
-        <span className="text-right font-mono">
+        <span className="ui-muted">Coolant</span>
+        <span className="text-right font-mono text-[#c7ced8]">
           {typeof coolantTemp === "number" ? `${coolantTemp.toFixed(1)}°C` : "—"}
         </span>
 
-        <span className="text-gray-500">Speed</span>
-        <span className="text-right font-mono">
+        <span className="ui-muted">Speed</span>
+        <span className="text-right font-mono text-[#c7ced8]">
           {vehicle.speed_kmh != null ? `${vehicle.speed_kmh.toFixed(0)} km/h` : "—"}
         </span>
 
-        <span className="text-gray-500">Fuel</span>
-        <span className="text-right font-mono">
+        <span className="ui-muted">Fuel</span>
+        <span className="text-right font-mono text-[#c7ced8]">
           {vehicle.fuel_level_pct != null ? `${vehicle.fuel_level_pct.toFixed(0)}%` : "—"}
         </span>
 
-        <span className="text-gray-500">Ignition</span>
-        <span className="text-right font-mono capitalize">{vehicle.ignition ?? "—"}</span>
+        <span className="ui-muted">Ignition</span>
+        <span className="text-right font-mono capitalize text-[#c7ced8]">{vehicle.ignition ?? "—"}</span>
       </div>
 
-      <div
-        className="mt-3 rounded-md px-2 py-1 text-center text-[10px] font-bold uppercase tracking-wide"
-        style={{ background: `${color}22`, color }}
-      >
+      <div className="mt-3 flex items-center gap-1.5 text-[10px] ui-muted">
+        <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
         {stateLabel}
       </div>
 
-      <button
-        onClick={onOpenDetails}
-        className="mt-3 w-full rounded-md border border-cyan-700 bg-cyan-950/40 px-2 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-900/50"
-      >
+      <button onClick={onOpenDetails} className="ui-button mt-3 w-full">
         Details &amp; chart →
       </button>
     </div>
@@ -539,58 +532,51 @@ export default function Dashboard() {
   };
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gray-950 text-white">
-      <header className="flex shrink-0 items-center gap-3 border-b border-gray-800 bg-gray-900/80 px-4 py-2">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <span className="h-2 w-2 rounded-full bg-cyan-400" />
+    <div className="flex h-screen flex-col overflow-hidden bg-[#080b10] text-[#e6eaf0]">
+      <header className="flex shrink-0 items-center gap-4 border-b ui-hairline px-4 py-2">
+        <div className="flex items-baseline gap-2 text-sm font-medium">
           ColdChain
-          <span className="hidden text-[10px] font-normal text-gray-500 sm:inline">
+          <span className="hidden text-[10px] font-normal ui-muted sm:inline">
             / Condense live
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-gray-400">
+        <div className="flex items-center gap-3 text-[11px] ui-muted">
           <span>{vehicles.length} vehicles</span>
-          {attentionVehicles > 0 && (
-            <span className="text-yellow-400">{attentionVehicles} attention</span>
-          )}
+          {attentionVehicles > 0 && <span>{attentionVehicles} attention</span>}
         </div>
 
         <div className="ml-auto flex items-center gap-2">
-          <div className="flex rounded-md border border-gray-700 bg-gray-800 p-0.5">
+          <div className="flex items-center gap-1 rounded-md border ui-hairline p-0.5">
             <button
               onClick={() => switchView("globe")}
-              className={`rounded px-2 py-1 text-[10px] sm:text-[11px] ${
-                view === "globe"
-                  ? "bg-cyan-600 text-white"
-                  : "text-gray-300 hover:bg-gray-700"
+              className={`rounded px-2 py-0.5 text-[11px] ${
+                view === "globe" ? "ui-button ui-button-active" : "ui-button border-transparent"
               }`}
             >
-              3D Globe view
+              Globe
             </button>
             <button
               onClick={() => switchView("map")}
-              className={`rounded px-2 py-1 text-[10px] sm:text-[11px] ${
-                view === "map"
-                  ? "bg-cyan-600 text-white"
-                  : "text-gray-300 hover:bg-gray-700"
+              className={`rounded px-2 py-0.5 text-[11px] ${
+                view === "map" ? "ui-button ui-button-active" : "ui-button border-transparent"
               }`}
             >
-              2D view
+              Map
             </button>
           </div>
           <button
             onClick={() => setFeedOpen((v) => !v)}
-            className="rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
+            className="ui-button"
           >
             {feedOpen ? "Hide feed" : "Feed"}
           </button>
-          <span
-            className={`text-[10px] font-semibold ${
-              connected ? "text-green-400" : "text-red-400"
-            }`}
-          >
-            {connected ? "LIVE" : "..."}
+          <span className="flex items-center gap-1.5 text-[10px] ui-muted">
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ background: connected ? "#4f9e78" : "#5f6a78" }}
+            />
+            {connected ? "live" : "connecting"}
           </span>
           <MetricGuide />
         </div>
@@ -632,13 +618,13 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="pointer-events-none absolute left-3 top-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[11px]">
-            <div className="font-semibold tracking-wide text-gray-200">
-              {view === "globe" ? "3D Globe view" : "2D view"}
+          <div className="pointer-events-none absolute left-4 top-4 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+            <div className="text-[#e6eaf0]">
+              {view === "globe" ? "Globe view" : "Map view"}
             </div>
-            <div className="mt-0.5 text-gray-500">
+            <div>
               {view === "globe"
-                ? `${vehicles.length} vehicles · zoom in to reveal vehicles`
+                ? `${vehicles.length} vehicles · zoom in to reveal markers`
                 : `${vehicles.length} vehicles · select one for details`}
             </div>
           </div>
@@ -657,7 +643,7 @@ export default function Dashboard() {
         </div>
 
         {feedOpen && (
-          <aside className="w-96 xl:w-[28rem] shrink-0 border-l border-gray-800 bg-gray-900">
+          <aside className="w-80 xl:w-[24rem] shrink-0 border-l ui-hairline bg-[#0d1218]">
             <AlertFeed
               vehicles={vehicles}
               alerts={alerts}
