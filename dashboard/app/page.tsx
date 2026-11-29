@@ -15,6 +15,7 @@ import { isReplaySession, REPLAY_URL, type ReplaySession } from "../lib/replay";
 import type { Brief, AttentionItem } from "../lib/brief";
 import { canShowAllNormal, isFresh, mergeLatest } from "../lib/status";
 import { displayReceivedVehicle } from "../lib/received";
+import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
 import type { MapView } from "../lib/mapView";
@@ -265,11 +266,13 @@ function MetricGuide() {
 
 function SelectedVehiclePanel({
   vehicle,
+  vehicleNumber,
   contexts,
   onOpenDetails,
   onClose,
 }: {
   vehicle: Vehicle;
+  vehicleNumber?: number;
   contexts: Record<string, VehicleContext>;
   onOpenDetails: () => void;
   onClose: () => void;
@@ -292,7 +295,16 @@ function SelectedVehiclePanel({
   return (
     <div className="ui-panel absolute right-4 top-4 z-[1100] w-56 rounded-lg p-3 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-medium text-[#e6eaf0]">{vehicle.vehicle_name}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="font-medium text-[#e6eaf0]">
+            {vehicleNumber ? vehicleNumberLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber }) : vehicle.vehicle_name}
+          </span>
+          {vehicleNumber && (
+            <span className="truncate text-[10px] text-[#6b7280]" title="Received fleet ID">
+              {vehicle.vehicle_id}
+            </span>
+          )}
+        </span>
         <button
           onClick={onClose}
           className="text-[#5f6a78] hover:text-[#e6eaf0]"
@@ -635,6 +647,7 @@ export default function Dashboard() {
       effectiveNow,
       mode === "replay" || connected,
     ));
+  const vehicleNumbers = buildVehicleNumbers(displayVehicles.map((v) => v.vehicle_id));
   const telemetryLive = mode === "live" && connected
     && streamStatus?.kafka_status === "receiving"
     && isFresh(streamStatus.last_event_time, now) && isFresh(streamStatus.last_received_at, now);
@@ -772,7 +785,14 @@ export default function Dashboard() {
           </div>
 
           <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(860px,calc(100%-2rem))]">
-            <FleetBrief brief={brief} onSelect={selectVehicle} />
+            <FleetBrief
+              brief={brief}
+              onSelect={selectVehicle}
+              contexts={contexts}
+              selectedVehicleId={selectedVehicleId}
+              vehicleNumbers={vehicleNumbers}
+              now={effectiveNow}
+            />
           </div>
 
           <div className="pointer-events-none absolute left-4 top-4 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
@@ -789,6 +809,7 @@ export default function Dashboard() {
           {selectedVehicle && (
             <SelectedVehiclePanel
               vehicle={selectedVehicle}
+              vehicleNumber={vehicleNumbers[selectedVehicle.vehicle_id]}
               contexts={contexts[selectedVehicle.vehicle_id] ?? {}}
               onOpenDetails={() => setDetailsOpen(true)}
               onClose={() => {
@@ -834,6 +855,7 @@ export default function Dashboard() {
       {detailsOpen && selectedVehicle && (
         <VehicleDetailPanel
           vehicle={selectedVehicle}
+          vehicleNumber={vehicleNumbers[selectedVehicle.vehicle_id]}
           history={detailHistory}
           contexts={contexts[selectedVehicleId ?? ""] ?? {}}
           decision={selectedDecision}

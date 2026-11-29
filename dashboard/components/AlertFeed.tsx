@@ -17,6 +17,11 @@ import {
   isAttention,
   type ContextsByVehicle,
 } from "../lib/context";
+import {
+  buildVehicleNumbers,
+  vehicleNameLabel,
+  type VehicleNumbers,
+} from "../lib/vehicle";
 
 const SEVERITY_COLOR: Record<string, string> = {
   normal: "#22c55e",
@@ -96,11 +101,13 @@ function formatTime(ts: string | null | undefined): string {
 
 function FleetRow({
   vehicle,
+  vehicleNumber,
   selected,
   onSelect,
   onHistory,
 }: {
   vehicle: Vehicle;
+  vehicleNumber?: number;
   selected: boolean;
   onSelect?: (vehicleId: string) => void;
   onHistory?: (vehicleId: string) => void;
@@ -125,7 +132,7 @@ function FleetRow({
         type="button"
         onClick={() => onSelect?.(vehicle.vehicle_id)}
         className="flex w-full items-center justify-between gap-3 text-left"
-        title="Select vehicle and centre map"
+        title={`Select vehicle ${vehicleNumber ?? vehicle.vehicle_name} · received ID ${vehicle.vehicle_id}`}
       >
         <span className="flex min-w-0 items-center gap-3">
           <span
@@ -133,7 +140,7 @@ function FleetRow({
             style={{ background: color, boxShadow: `0 0 8px ${color}60` }}
           />
           <span className="truncate text-sm font-semibold text-[#e6eaf0]">
-            {vehicle.vehicle_name}
+            {vehicleNumber ? vehicleNameLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber }) : vehicle.vehicle_name}
           </span>
         </span>
         <span className="shrink-0 font-mono text-base font-bold" style={{ color }}>
@@ -142,8 +149,8 @@ function FleetRow({
       </button>
 
       <div className="mt-2 flex items-center justify-between gap-3 text-xs">
-        <span className="truncate text-[#8b95a3]">
-          ID: {vehicle.vehicle_id}
+        <span className="truncate text-[#8b95a3]" title={`Received ID ${vehicle.vehicle_id}`}>
+          {vehicleNumber ? "Full ID in details" : `ID: ${vehicle.vehicle_id}`}
         </span>
         <span className="flex shrink-0 items-center gap-3">
           <span 
@@ -173,10 +180,12 @@ function FleetRow({
 
 function AlertCard({
   alert,
+  vehicleNumber,
   onSelect,
   now,
 }: {
   alert: Alert;
+  vehicleNumber?: number;
   onSelect?: (vehicleId: string) => void;
   now: number;
 }) {
@@ -189,7 +198,7 @@ function AlertCard({
       type="button"
       onClick={() => onSelect?.(alert.vehicle_id)}
       className={`w-full rounded-xl border ${bg} p-4 text-left transition-all hover:scale-[1.01] hover:shadow-lg mb-3`}
-      title="Select vehicle and centre map"
+      title={`Select ${vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name} · received ID ${alert.vehicle_id}`}
     >
       {/* Header with status badge */}
       <div className="flex items-center justify-between gap-3 mb-3">
@@ -215,7 +224,9 @@ function AlertCard({
       </div>
 
       {/* Vehicle name - larger and more prominent */}
-      <div className="text-lg font-bold text-[#e6eaf0] mb-2">{alert.vehicle_name}</div>
+      <div className="text-lg font-bold text-[#e6eaf0] mb-2">
+        {vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name}
+      </div>
 
       {/* Context type badge */}
       {alert.context_kind && (
@@ -398,6 +409,9 @@ export default function AlertFeed({
   const lastSelectedRef = useRef(selectedVehicleId);
   // A replay frame supplies its own clock; live mode follows the wall clock.
   const now = clock ?? localNow;
+  const vehicleNumbers: VehicleNumbers = buildVehicleNumbers(
+    vehicles.map((v) => v.vehicle_id),
+  );
   const prevScrollRef = useRef({
     tab: "",
     key: "",
@@ -435,8 +449,7 @@ export default function AlertFeed({
 
   const historyItems = useMemo<HistoryItem[]>(() => {
     if (!historyVehicleId) return [];
-    const labelFor = (id: string) =>
-      vehicles.find((v) => v.vehicle_id === id)?.vehicle_name ?? id;
+    const labelFor = (id: string) => vehicleNameLabel(id, vehicleNumbers);
 
     return audit
       .filter(
@@ -446,15 +459,13 @@ export default function AlertFeed({
       .map((record) => {
         const item = auditToHistoryItem(record);
         if (!item) return null;
-        if (historyVehicleId === ALL_HISTORY && !item.vehicleName) {
-          item.vehicleName = labelFor(record.vehicle_id);
-        }
+        item.vehicleName = labelFor(record.vehicle_id);
         return item;
       })
       .filter((item): item is HistoryItem => item != null)
       .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
       .slice(0, 200);
-  }, [audit, historyVehicleId, vehicles]);
+  }, [audit, historyVehicleId, vehicles, vehicleNumbers]);
 
   const historyTotal =
     historyVehicleId === ALL_HISTORY
@@ -555,6 +566,7 @@ export default function AlertFeed({
               <FleetRow
                 key={v.vehicle_id}
                 vehicle={v}
+                vehicleNumber={vehicleNumbers[v.vehicle_id]}
                 selected={v.vehicle_id === selectedVehicleId}
                 onSelect={onSelect}
                 onHistory={(id) => {
@@ -582,7 +594,13 @@ export default function AlertFeed({
               </div>
             )}
             {liveAlerts.map((a, i) => (
-              <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} now={now} />
+              <AlertCard
+                key={a.alert_id ?? i}
+                alert={a}
+                vehicleNumber={vehicleNumbers[a.vehicle_id]}
+                onSelect={onSelect}
+                now={now}
+              />
             ))}
           </>
         )}
@@ -628,8 +646,8 @@ export default function AlertFeed({
               >
                 <option value={ALL_HISTORY}>All vehicles · {audit.length} events</option>
                 {vehicles.map((v) => (
-                  <option key={v.vehicle_id} value={v.vehicle_id}>
-                    {v.vehicle_name} · {v.vehicle_id}
+                  <option key={v.vehicle_id} value={v.vehicle_id} title={`Received ID ${v.vehicle_id}`}>
+                    {vehicleNameLabel(v.vehicle_id, vehicleNumbers)}
                   </option>
                 ))}
               </select>

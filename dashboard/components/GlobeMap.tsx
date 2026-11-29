@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
+import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
 
 type CesiumNS = any;
 type Lod = "global" | "regional" | "local";
@@ -483,6 +484,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
     const viewer = viewerRef.current;
     if (!ready || !Cesium || !viewer) return;
 
+    const vehicleNumbers = buildVehicleNumbers(vehicles.map((v) => v.vehicle_id));
     const seen = new Set<string>();
     containerRef.current?.setAttribute("data-globe-lod", lod);
 
@@ -496,8 +498,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
         v.latitude as number,
         isSelected ? 180 : 120
       );
-      const labelText =
-        v.vehicle_name ?? v.vehicle_id ?? (v.vehicle_id as string);
+      const labelText = v.vehicle_id
+        ? vehicleNumberLabel(v.vehicle_id, vehicleNumbers)
+        : v.vehicle_name ?? "Vehicle";
 
       let entity = entitiesRef.current.get(key);
       if (!entity) {

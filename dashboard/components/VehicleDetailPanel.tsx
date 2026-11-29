@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Vehicle, TempReading, VehicleContext } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
 import { isFresh } from "../lib/status";
+import { vehicleNumberLabel, vehicleNameLabel } from "../lib/vehicle";
 import type { AttentionItem } from "../lib/brief";
 import {
   CONTEXT_KIND_LABEL,
@@ -16,6 +17,7 @@ import {
 
 interface Props {
   vehicle: Vehicle;
+  vehicleNumber?: number;
   history: TempReading[];
   contexts?: Record<string, VehicleContext>;
   decision?: AttentionItem | null;
@@ -105,7 +107,7 @@ function TableRow({
   );
 }
 
-export default function VehicleDetailPanel({ vehicle: v, history, contexts = {}, decision, now: clock, onClose }: Props) {
+export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history, contexts = {}, decision, now: clock, onClose }: Props) {
   // Tick every second so duration + freshness stay live. Replay frames pass
   // their recorded clock instead, so the same rules apply to both modes.
   const [localNow, setLocalNow] = useState(Date.now());
@@ -150,7 +152,16 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           <div className="flex items-start justify-between">
             <div>
               <div className="flex items-center gap-3 mb-2">
-                <span className="text-2xl font-bold text-[#e6eaf0]">{v.vehicle_name}</span>
+                <span className="text-2xl font-bold text-[#e6eaf0]">
+                  {vehicleNumber
+                    ? vehicleNumberLabel(v.vehicle_id, { [v.vehicle_id]: vehicleNumber })
+                    : v.vehicle_name}
+                </span>
+                {vehicleNumber && (
+                  <span className="text-xs text-[#6b7280]" title="Received fleet ID">
+                    {v.vehicle_id}
+                  </span>
+                )}
                 {shipmentId && (
                   <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
                     {shipmentId}
@@ -432,7 +443,13 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                       </div>
                     </details>
                     <div className="mt-3 text-xs text-[#6b7280]">
-                      {contextMappingLine(item.source_asset_id, v.vehicle_name, item)}
+                      {contextMappingLine(
+                        item.source_asset_id,
+                        vehicleNumber
+                          ? vehicleNameLabel(v.vehicle_id, { [v.vehicle_id]: vehicleNumber })
+                          : v.vehicle_name,
+                        item,
+                      )}
                     </div>
                   </div>
                 );

@@ -1,12 +1,26 @@
 "use client";
 
 import { useState } from "react";
+import type { VehicleContext } from "../app/page";
 import type { Brief } from "../lib/brief";
 import { attentionCount } from "../lib/brief";
+import { contextReasons } from "../lib/context";
+import type { ContextsByVehicle } from "../lib/context";
+import { isFresh } from "../lib/status";
+import {
+  formatObservedCell,
+  vehicleNameLabel,
+  vehicleNumberLabel,
+  type VehicleNumbers,
+} from "../lib/vehicle";
 
 interface Props {
   brief: Brief | null;
   onSelect: (vehicleId: string) => void;
+  contexts?: ContextsByVehicle;
+  selectedVehicleId?: string | null;
+  vehicleNumbers?: VehicleNumbers;
+  now?: number;
 }
 
 const LEVEL_COLOR: Record<string, string> = {
@@ -63,7 +77,67 @@ function Delta({ value }: { value: number | null }) {
   );
 }
 
-export default function FleetBrief({ brief, onSelect }: Props) {
+function Signal({
+  label,
+  value,
+  tone = "neutral",
+  title,
+}: {
+  label: string;
+  value: string;
+  tone?: "neutral" | "good" | "warn";
+  title?: string;
+}) {
+  const color =
+    tone === "warn"
+      ? "text-amber-400"
+      : tone === "good"
+        ? "text-green-400"
+        : "text-[#c7ced8]";
+  return (
+    <div
+      className="rounded-md border border-[#202832] bg-[#111820] px-2 py-1.5"
+      title={title}
+    >
+      <div className="text-[10px] text-gray-500">{label}</div>
+      <div className={`mt-0.5 text-xs font-semibold ${color}`}>{value}</div>
+    </div>
+  );
+}
+
+function finiteMetric(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function observedNumber(value: unknown, suffix = "", digits = 1): string {
+  const number = finiteMetric(value);
+  return number == null ? "Not received" : `${number.toFixed(digits)}${suffix}`;
+}
+
+function observedBoolean(
+  value: unknown,
+  yesText: string,
+  noText: string,
+  warningValue: boolean,
+): { value: string; tone: "neutral" | "good" | "warn" } {
+  if (value !== true && value !== false) {
+    return { value: "Not received", tone: "neutral" };
+  }
+  const warning = value === warningValue;
+  return {
+    value: value ? yesText : noText,
+    tone: warning ? "warn" : "good",
+  };
+}
+
+export default function FleetBrief({
+  brief,
+  onSelect,
+  contexts = {},
+  selectedVehicleId,
+  vehicleNumbers = {},
+  now,
+}: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const attention = attentionCount(brief);
   // Only show vehicles that need attention (REVIEW or WATCH), not STALE or NOMINAL
@@ -81,6 +155,31 @@ export default function FleetBrief({ brief, onSelect }: Props) {
     null;
   const density = brief?.driver_behavior_density[0] ?? null;
   const dwell = brief?.geofence_dwell[0] ?? null;
+  const driverVehicleId =
+    selectedVehicleId && contexts[selectedVehicleId]?.["driver-behavior"]
+      ? selectedVehicleId
+      : ranking.find((row) => contexts[row.vehicle_id]?.["driver-behavior"])?.vehicle_id ??
+        Object.keys(contexts).find((id) => contexts[id]?.["driver-behavior"]) ??
+        null;
+  const driver: VehicleContext | undefined = driverVehicleId
+    ? contexts[driverVehicleId]?.["driver-behavior"]
+    : undefined;
+  const driverMetrics = driver?.metrics ?? {};
+  const driverReasons = driver ? contextReasons("driver-behavior", driverMetrics) : [];
+  const driverFresh = driver ? isFresh(driver.timestamp, now ?? Date.now()) : false;
+  const phone = observedBoolean(driverMetrics.phone_detected, "Phone in hand", "No phone", true);
+  const eyes = observedBoolean(driverMetrics.eyes_closed, "Closed", "Open", true);
+  const seatbelt = observedBoolean(
+    driverMetrics.seatbelt_fastened,
+    "Fastened",
+    "Not fastened",
+    false,
+  );
+  const contextSpeed = finiteMetric(driverMetrics.speed_kmh);
+  const braking = finiteMetric(driverMetrics.longitudinal_acceleration_mps2);
+  const lateral = finiteMetric(driverMetrics.lateral_acceleration_mps2);
+  const areaCell = area ? formatObservedCell(area.cell_id) : null;
+  const dwellCell = dwell ? formatObservedCell(dwell.cell_id) : null;
 
   return (
     <section className="rounded-xl border border-[#202832] bg-gradient-to-b from-[#0d1218] to-[#111820] shadow-2xl overflow-hidden">
@@ -146,14 +245,14 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                       type="button"
                       onClick={() => onSelect(row.vehicle_id)}
                       className={`flex w-full flex-col gap-2 rounded-lg border px-3 py-3 text-left transition-all hover:scale-[1.02] hover:shadow-md ${LEVEL_BG[row.level] ?? "bg-gray-500/10 border-gray-500/30"}`}
-                      title={`Open ${row.vehicle_id} details`}
+                      title={`Open details for ${vehicleNameLabel(row.vehicle_id, vehicleNumbers)} · received ID ${row.vehicle_id}`}
                     >
                       <div className="flex items-center gap-2.5">
                         <span className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/30 flex items-center justify-center text-xs font-bold text-amber-400">
                           {index + 1}
                         </span>
                         <span className="font-medium text-sm text-[#c7ced8] truncate">
-                          {row.vehicle_id}
+                          {vehicleNameLabel(row.vehicle_id, vehicleNumbers)}
                         </span>
                       </div>
                       {row.metrics.engine_temp_c != null && (
@@ -232,10 +331,13 @@ export default function FleetBrief({ brief, onSelect }: Props) {
               <div className="rounded-xl bg-[#0a0e14] border border-[#202832] p-4 h-[calc(100%-28px)]">
                 {area ? (
                   <div className="space-y-3">
-                    <div>
-                      <div className="text-[10px] text-gray-500 mb-1">Grid Cell</div>
-                      <div className="font-mono text-sm text-blue-400 bg-blue-500/10 px-2 py-1 rounded inline-block">
-                        {area.cell_id}
+                    <div title={areaCell?.detail}>
+                      <div className="text-[10px] text-gray-500 mb-1">Grid cell</div>
+                      <div className="rounded bg-blue-500/10 px-2 py-1 text-sm font-semibold text-blue-400">
+                        {areaCell?.label}
+                      </div>
+                      <div className="mt-1 text-[10px] text-gray-500">
+                        0.02° observed grid · received GPS
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -281,18 +383,72 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                 Derived Signals
               </span>
               <div className="space-y-3">
-                {/* Driver Behavior */}
+                {/* Driver behavior */}
                 <div className="rounded-xl bg-[#0a0e14] border border-[#202832] p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="text-lg">🚗</span>
-                    <span className="text-xs font-semibold text-gray-300">Driver Behavior</span>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg">🚗</span>
+                      <span className="text-xs font-semibold text-gray-300">Driver behavior</span>
+                    </div>
+                    {driver && (
+                      <span
+                        className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400"
+                        title={`Received ID ${driverVehicleId ?? ""}`}
+                      >
+                        {vehicleNumberLabel(driverVehicleId ?? "", vehicleNumbers)}
+                      </span>
+                    )}
                   </div>
-                  {density ? (
+                  {driver ? (
                     <div className="space-y-2">
-                      <div className="flex items-baseline justify-between">
-                        <span className="text-[10px] text-gray-500">Warnings/km</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-gray-400">Driver signals</span>
+                        <span className={`text-[10px] ${driverFresh ? "text-green-400" : "text-gray-500"}`}>
+                          {driverFresh ? "Live observation" : "Last observation"}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <Signal label="Phone in hand" value={phone.value} tone={phone.tone} />
+                        <Signal label="Eyes" value={eyes.value} tone={eyes.tone} />
+                        <Signal label="Seatbelt" value={seatbelt.value} tone={seatbelt.tone} />
+                        <Signal
+                          label="Context speed"
+                          value={observedNumber(contextSpeed, " km/h", 0)}
+                          tone={contextSpeed != null && contextSpeed > 80 ? "warn" : "neutral"}
+                        />
+                        <Signal
+                          label="Longitudinal"
+                          value={observedNumber(braking, " m/s²", 2)}
+                          tone={braking != null && braking < -3 ? "warn" : "neutral"}
+                        />
+                        <Signal
+                          label="Lateral"
+                          value={observedNumber(lateral, " m/s²", 2)}
+                          tone={lateral != null && Math.abs(lateral) > 3 ? "warn" : "neutral"}
+                        />
+                      </div>
+                      {driverReasons.length > 0 && (
+                        <div className="rounded-md border border-amber-500/25 bg-amber-500/5 px-2 py-1.5">
+                          <div className="text-[10px] font-semibold text-amber-400">Why attention</div>
+                          <div className="mt-0.5 text-[11px] leading-relaxed text-[#c7ced8]">
+                            {driverReasons.join(" · ")}
+                          </div>
+                        </div>
+                      )}
+                      <div className="text-[10px] text-gray-500">
+                        Source {driver.source_asset_id} · received via context
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-gray-500">No driver context received</div>
+                  )}
+                  {density && (
+                    <div className="mt-3 border-t border-[#202832] pt-2">
+                      <div className="text-[10px] font-semibold text-gray-400 mb-1.5">Derived density</div>
+                      <div className="flex items-baseline justify-between text-xs">
+                        <span className="text-gray-500">Warnings/km</span>
                         <span
-                          className="font-mono text-lg font-bold"
+                          className="font-mono font-bold"
                           style={{ color: density.warnings_per_km > 1 ? "#f59e0b" : "#22c55e" }}
                         >
                           {numberText(density.warnings_per_km, "", 3)}
@@ -307,8 +463,6 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                         <span className="text-gray-300">{numberText(density.estimated_km, " km", 2)}</span>
                       </div>
                     </div>
-                  ) : (
-                    <div className="text-sm text-gray-500">No data</div>
                   )}
                 </div>
 
@@ -323,8 +477,8 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                       <div className="text-2xl font-bold text-white">
                         {dwellText(dwell.dwell_seconds)}
                       </div>
-                      <div className="text-xs text-gray-500">
-                        {dwell.cell_id}
+                      <div className="text-xs text-gray-500" title={dwellCell?.detail}>
+                        {dwellCell?.label}
                       </div>
                     </div>
                   ) : (
@@ -343,8 +497,9 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                 from received Condense telemetry and context
               </span>
             </div>
-            <div className="text-[10px] text-gray-600">
-              No cargo, setpoint, door, route, stop or depot claim
+            <div className="text-right text-[10px] text-gray-600">
+              <div>No cargo, setpoint, door, route, stop or depot claim</div>
+              <div>Vehicle numbers are display aliases for received IDs</div>
             </div>
           </div>
         </div>
