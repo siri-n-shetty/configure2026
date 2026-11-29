@@ -29,9 +29,9 @@ TRAIL_LIMIT = 64
 ROUTE_LIMIT = 400
 HISTORY_LIMIT = 120
 
-# Accept whatever fleet the simulator generates, but ignore stale IDs from
-# earlier test runs (for example the old numeric 20101093 ID).
-VALID_VEHICLE_ID = re.compile(r"^V\d{3,}$")
+# Accept both local simulator IDs (V003) and the official telematics numeric
+# IDs (for example 20101092). Freshness is enforced by event time, not ID shape.
+VALID_VEHICLE_ID = re.compile(r"^(?:V\d{3,}|\d{4,})$")
 
 subscribers: set[asyncio.Queue] = set()
 runtime_lock = RLock()
