@@ -58,7 +58,7 @@ export default function WelcomePage({ onEnter }: Props) {
         </div>
 
         <footer className="shrink-0 border-t border-white/10 pt-3 text-xs leading-relaxed text-[#a5afbc]">
-          Vehicle observations support cargo journeys. Cargo temperature and refrigeration status are not measured here.
+          Vehicle observations support cargo journeys.
         </footer>
       </div>
     </main>
