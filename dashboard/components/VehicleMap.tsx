@@ -327,8 +327,8 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
         className="h-full w-full bg-[#080b10]"
       >
         <TileLayer
-          attribution="&copy; OpenStreetMap contributors &copy; CARTO"
-          url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+          attribution="&copy; OpenStreetMap contributors"
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <MapController
           vehicles={vehicles}
