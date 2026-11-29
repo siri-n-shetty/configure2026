@@ -4,6 +4,13 @@ import { useEffect, useState } from "react";
 import type { Vehicle, TempReading, VehicleContext } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
 import { isFresh } from "../lib/status";
+import {
+  CONTEXT_KIND_LABEL,
+  CONTEXT_KIND_ORDER,
+  contextNominalNote,
+  contextReasons,
+  isAttention,
+} from "../lib/context";
 
 interface Props {
   vehicle: Vehicle;
@@ -40,20 +47,6 @@ const CAUSE_DISPLAY: Record<string, string> = {
   excessive_cooling:     "Excessive cooling",
   unknown:               "Under investigation",
 };
-
-const CONTEXT_LABEL: Record<string, string> = {
-  "vehicle-health": "Vehicle health",
-  "driver-behavior": "Driver & safety",
-  logistics: "Shipment context",
-  geofence: "Observed zone",
-};
-
-const CONTEXT_ORDER = [
-  "vehicle-health",
-  "driver-behavior",
-  "geofence",
-  "logistics",
-];
 
 function metricText(value: unknown): string {
   if (value == null) return "—";
@@ -226,56 +219,81 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           <Row label="Temperature source" value={v.temperature_source?.replace(/_/g, " ") ?? "Unverified"} valueClass="text-blue-300" />
         </div>
 
-        {/* ── Context streams from Condense v7 ─────────────────────────── */}
-        {CONTEXT_ORDER.filter((kind) => contexts[kind]).length > 0 && (
+        {/* ── Context streams from the Condense Data Simulator ─────────── */}
+        {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).length > 0 && (
           <div className="px-5 pb-2">
             <div className="text-xs font-semibold text-gray-400 mb-2">
-              Correlated context streams
+              Condense context streams
             </div>
             <div className="space-y-2">
-              {CONTEXT_ORDER.filter((kind) => contexts[kind]).map((kind) => {
+              {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).map((kind) => {
                 const item = contexts[kind];
                 const itemFresh = isFresh(item.timestamp, now);
-                const color = item.severity === "warning" ? "#eab308" : "#22c55e";
+                const attention = isAttention(item);
+                const color = attention ? "#eab308" : "#22c55e";
+                const reasons = contextReasons(kind, item.metrics);
                 const keys: Record<string, string[]> = {
                   "vehicle-health": ["engine_temp_c", "coolant_temp_c", "oil_pressure_psi", "battery_voltage", "dtc_count"],
-                  "driver-behavior": ["speed_kmh", "lateral_acceleration_mps2", "seatbelt_fastened", "phone_detected", "eyes_closed"],
+                  "driver-behavior": ["speed_kmh", "longitudinal_acceleration_mps2", "lateral_acceleration_mps2", "seatbelt_fastened", "phone_detected", "eyes_closed"],
                   geofence: ["zone_id", "previous_zone_id", "transition", "speed_kmh"],
                   logistics: ["shipment_id", "delivery_priority", "package_count", "total_weight_kg"],
                 };
                 return (
-                  <div key={kind} className="rounded-lg border border-gray-800 bg-gray-950/40 p-3">
+                  <div
+                    key={kind}
+                    className="rounded-lg border bg-gray-950/40 p-3"
+                    style={{ borderColor: attention ? "#854d0e88" : "#14532d88" }}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-white">
-                        {CONTEXT_LABEL[kind] ?? kind}
+                        {CONTEXT_KIND_LABEL[kind] ?? kind}
                       </span>
                       <span className="text-[10px]" style={{ color }}>
-                        {itemFresh ? "live" : "last observation"}
+                        {itemFresh ? "live" : "last observation"} · {attention ? "attention" : "nominal"}
                       </span>
                     </div>
                     <p className="text-xs text-gray-300 mt-1 leading-relaxed">{item.message}</p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {(keys[kind] ?? [])
-                        .filter((key) => item.metrics?.[key] != null)
-                        .map((key) => (
-                          <span
-                            key={key}
-                            className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-300"
-                          >
-                            {key.replace(/_/g, " ")}: {metricText(item.metrics[key])}
-                          </span>
-                        ))}
+                    <div
+                      className={`mt-2 rounded border px-2 py-1.5 text-[10px] leading-relaxed ${
+                        attention
+                          ? "border-yellow-800/70 bg-yellow-950/25 text-yellow-200"
+                          : "border-gray-800 bg-gray-900/40 text-gray-400"
+                      }`}
+                    >
+                      <span className="font-semibold">
+                        {attention ? "Why attention: " : "Why nominal: "}
+                      </span>
+                      {attention && reasons.length
+                        ? reasons.join(" · ")
+                        : contextNominalNote(kind)}
                     </div>
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-[10px] text-gray-500 hover:text-gray-300">
+                        All observed fields
+                      </summary>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {(keys[kind] ?? [])
+                          .filter((key) => item.metrics?.[key] != null)
+                          .map((key) => (
+                            <span
+                              key={key}
+                              className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-300"
+                            >
+                              {key.replace(/_/g, " ")}: {metricText(item.metrics[key])}
+                            </span>
+                          ))}
+                      </div>
+                    </details>
                     <div className="text-[10px] text-gray-600 mt-1.5">
-                      Source {item.source_asset_id} · synthetic index correlation
+                      Source {item.source_asset_id} · Condense simulator · index-mapped asset
                     </div>
                   </div>
                 );
               })}
             </div>
             <p className="text-[10px] text-gray-600 mt-2">
-              Context streams are simulated and correlated for the demo; they are not
-              validated vehicle diagnostics or a claim of common physical identity.
+              Context comes from the provided Condense Data Simulator. Asset IDs are
+              index-mapped for the demo and are not a claim of common physical identity.
             </p>
           </div>
         )}

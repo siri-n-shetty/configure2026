@@ -7,7 +7,18 @@ import type {
   Incident,
   TelemetrySample,
   Vehicle,
+  VehicleContext,
 } from "../app/page";
+import {
+  CONTEXT_KIND_LABEL,
+  CONTEXT_KIND_ORDER,
+  contextReasons,
+  contextSummary,
+  isAttention,
+  shipmentDetail,
+  type ContextMap,
+  type ContextsByVehicle,
+} from "../lib/context";
 
 const SEVERITY_COLOR: Record<string, string> = {
   normal: "#22c55e",
@@ -47,7 +58,7 @@ const RISK_COLOR: Record<string, string> = {
 
 const COMPLIANCE_COLUMNS: Array<{
   label: string;
-  value: (doc: ComplianceDoc) => unknown;
+  value: (doc: ComplianceDoc, contexts: ContextsByVehicle) => unknown;
 }> = [
   { label: "Evidence ID",        value: (d) => d.evidence_id },
   { label: "Incident ID",        value: (d) => d.incident_id ?? "" },
@@ -87,7 +98,48 @@ const COMPLIANCE_COLUMNS: Array<{
   { label: "Suspected Cause",    value: (d) => d.cause.replace(/_/g, " ") },
   { label: "Regulatory Risk",    value: (d) => d.regulatory_risk },
   { label: "Evidence Recorded At", value: (d) => d.timestamp },
+  {
+    label: "Shipment criticality",
+    value: (d, contexts) => shipmentDetail(contexts[d.vehicle_id]?.logistics) ?? "",
+  },
+  {
+    label: "Health attention",
+    value: (d, contexts) => {
+      const item = contexts[d.vehicle_id]?.["vehicle-health"];
+      if (!item) return "";
+      return isAttention(item)
+        ? contextReasons(item.context_kind, item.metrics).join("; ") || "attention"
+        : "none observed";
+    },
+  },
+  {
+    label: "Driver attention",
+    value: (d, contexts) => {
+      const item = contexts[d.vehicle_id]?.["driver-behavior"];
+      if (!item) return "";
+      return isAttention(item)
+        ? contextReasons(item.context_kind, item.metrics).join("; ") || "attention"
+        : "none observed";
+    },
+  },
+  {
+    label: "Observed zone",
+    value: (d, contexts) => {
+      const item = contexts[d.vehicle_id]?.geofence;
+      return item ? contextSummary(item) : "";
+    },
+  },
 ];
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char] as string));
+}
 
 function csvCell(value: unknown): string {
   if (value == null) return "";
@@ -103,16 +155,20 @@ function csvCell(value: unknown): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
-function complianceCsv(docs: ComplianceDoc[]): string {
+function complianceCsv(docs: ComplianceDoc[], contexts: ContextsByVehicle): string {
   const header = COMPLIANCE_COLUMNS.map((col) => csvCell(col.label)).join(",");
   const rows = docs.map((doc) =>
-    COMPLIANCE_COLUMNS.map((col) => csvCell(col.value(doc))).join(",")
+    COMPLIANCE_COLUMNS.map((col) => csvCell(col.value(doc, contexts))).join(",")
   );
   return [header, ...rows].join("\r\n");
 }
 
-function downloadComplianceCsv(docs: ComplianceDoc[], vehicleName?: string): void {
-  const blob = new Blob([`\uFEFF${complianceCsv(docs)}`], {
+function downloadComplianceCsv(
+  docs: ComplianceDoc[],
+  vehicleName?: string,
+  contexts: ContextsByVehicle = {},
+): void {
+  const blob = new Blob([`\uFEFF${complianceCsv(docs, contexts)}`], {
     type: "text/csv;charset=utf-8;",
   });
   const url = URL.createObjectURL(blob);
@@ -129,7 +185,7 @@ function downloadComplianceCsv(docs: ComplianceDoc[], vehicleName?: string): voi
 }
 
 type TabKey = "fleet" | "alerts" | "incidents" | "history" | "docs";
-type HistoryKind = "telemetry" | "alert" | "document";
+type HistoryKind = "telemetry" | "alert" | "context" | "document";
 
 interface HistoryItem {
   id: string;
@@ -271,7 +327,8 @@ function AlertCard({
 
       {alert.context_kind && (
         <div className="text-[10px] text-cyan-300">
-          {alert.context_kind.replace(/_/g, " ")} · {alert.source_asset_id ?? "simulated stream"}
+          {CONTEXT_KIND_LABEL[alert.context_kind] ?? alert.context_kind.replace(/_/g, " ")} ·{" "}
+          {alert.source_asset_id ?? "Condense simulator"}
         </div>
       )}
 
@@ -289,10 +346,12 @@ function AlertCard({
 function IncidentCard({
   incident,
   now,
+  contexts,
   onSelect,
 }: {
   incident: Incident;
   now: number;
+  contexts?: ContextMap;
   onSelect?: (vehicleId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -389,6 +448,43 @@ function IncidentCard({
           </span>
         )}
       </div>
+
+      {/* Condense context — latest snapshot, kept separate from incident cause */}
+      {contexts && CONTEXT_KIND_ORDER.some((kind) => contexts[kind]) && (
+        <div className="space-y-1.5 rounded-md border border-cyan-900/60 bg-cyan-950/20 p-2">
+          <div className="text-[10px] font-bold tracking-wide text-cyan-300">
+            VEHICLE CONTEXT · LATEST OBSERVATION
+          </div>
+          {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).map((kind) => {
+            const item = contexts[kind];
+            const attention = isAttention(item);
+            return (
+              <div
+                key={kind}
+                className="flex items-start gap-2 text-[11px] leading-snug"
+                title={`Source ${item.source_asset_id} · ${item.timestamp}`}
+              >
+                <span
+                  className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ background: attention ? "#eab308" : "#22c55e" }}
+                />
+                <div className="min-w-0">
+                  <span className="font-semibold text-white">
+                    {CONTEXT_KIND_LABEL[kind]}:{" "}
+                  </span>
+                  <span className={attention ? "text-yellow-200" : "text-gray-400"}>
+                    {contextSummary(item)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          <div className="text-[10px] leading-relaxed text-gray-500">
+            Latest observation per vehicle; not time-matched to this incident.
+            Context assets are index-mapped for the demo.
+          </div>
+        </div>
+      )}
 
       {/* Expandable event timeline */}
       {events.length > 0 && (
@@ -491,9 +587,11 @@ function HistoryCard({ item }: { item: HistoryItem }) {
   const kindColor =
     item.kind === "alert"
       ? "text-orange-400"
-      : item.kind === "document"
-        ? "text-purple-300"
-        : "text-cyan-400";
+      : item.kind === "context"
+        ? "text-blue-300"
+        : item.kind === "document"
+          ? "text-purple-300"
+          : "text-cyan-400";
 
   return (
     <div className="rounded-lg border border-gray-700 bg-gray-800/40 p-2.5">
@@ -527,7 +625,8 @@ function printVehicleReport(
   vehicleName: string,
   vehicleId: string,
   vehicleIncidents: Incident[],
-  vehicleCompliance: ComplianceDoc[]
+  vehicleCompliance: ComplianceDoc[],
+  contexts: ContextsByVehicle = {},
 ): void {
   const dateStr = new Date().toLocaleString("en-GB", {
     dateStyle: "long",
@@ -535,6 +634,8 @@ function printVehicleReport(
   });
   const openCount = vehicleIncidents.filter((i) => i.status === "open").length;
   const resolvedCount = vehicleIncidents.filter((i) => i.status === "resolved").length;
+  const selectedContext = vehicleId === "all" ? undefined : contexts[vehicleId];
+  const shipment = shipmentDetail(selectedContext?.logistics);
 
   const incidentHtml = vehicleIncidents
     .sort((a, b) => timestampValue(b.last_event_time) - timestampValue(a.last_event_time))
@@ -566,6 +667,19 @@ function printVehicleReport(
         </div>`;
       }).join("");
 
+      const incContext = contexts[inc.vehicle_id];
+      const contextRows = incContext
+        ? CONTEXT_KIND_ORDER.filter((kind) => incContext[kind])
+            .map((kind) => {
+              const item = incContext[kind];
+              return `<tr><td>${escapeHtml(CONTEXT_KIND_LABEL[kind] ?? kind)} (latest)</td><td>${escapeHtml(contextSummary(item))}<br><span style="color:#666">${escapeHtml(item.timestamp)} &middot; source ${escapeHtml(item.source_asset_id)}</span></td></tr>`;
+            })
+            .join("")
+        : "";
+      const contextNote = contextRows
+        ? `<tr><td>Context note</td><td>Latest observation per vehicle; not time-matched to this incident. Assets are index-mapped for the demo.</td></tr>`
+        : "";
+
       return `<div class="incident ${isResolved ? "resolved" : "open"}">
         <div class="inc-header">
           <span class="inc-id">${inc.incident_id}</span>
@@ -579,7 +693,8 @@ function printVehicleReport(
           <tr><td>Duration</td><td>${durationMin ? durationMin + " min" : isResolved ? "—" : "ongoing"}</td></tr>
           <tr><td>Peak temperature</td><td>${peakTemp != null ? peakTemp.toFixed(1) + "°C" : "—"}${deviation ? ` (${deviation}°C from ${setpt}°C setpoint)` : ""}</td></tr>
           <tr><td>Range observed</td><td>Min ${inc.min_temperature?.toFixed(1) ?? "—"}°C &middot; Max ${inc.max_temperature?.toFixed(1) ?? "—"}°C</td></tr>
-          <tr><td>Suspected cause</td><td>${(inc.cause ?? "").replace(/_/g, " ")}</td></tr>
+          <tr><td>Suspected cause</td><td>${escapeHtml((inc.cause ?? "").replace(/_/g, " "))}</td></tr>
+          ${contextRows}${contextNote}
           <tr><td>State transitions</td><td>${inc.events?.length ?? 0}</td></tr>
         </tbody></table>
         ${evHtml ? `<div class="ev-block">${evHtml}</div>` : ""}
@@ -621,6 +736,7 @@ function printVehicleReport(
   <tr><td>Open</td><td>${openCount}</td></tr>
   <tr><td>Resolved</td><td>${resolvedCount}</td></tr>
   <tr><td>Evidence records</td><td>${vehicleCompliance.length}</td></tr>
+  ${shipment ? `<tr><td>Shipment criticality</td><td>${escapeHtml(shipment)}</td></tr>` : ""}
 </tbody></table></div>
 <h2>Incidents (${vehicleIncidents.length})</h2>
 ${vehicleIncidents.length === 0 ? "<p>No incidents recorded for this vehicle.</p>" : incidentHtml}
@@ -640,6 +756,7 @@ interface AlertFeedProps {
   alerts: Alert[];
   compliance: ComplianceDoc[];
   history: Record<string, TelemetrySample[]>;
+  contexts?: ContextsByVehicle;
   selectedVehicleId?: string | null;
   onSelect?: (vehicleId: string) => void;
   canShowAllNormal?: boolean;
@@ -651,6 +768,7 @@ export default function AlertFeed({
   alerts,
   compliance,
   history,
+  contexts = {},
   selectedVehicleId,
   onSelect,
   canShowAllNormal = false,
@@ -750,10 +868,22 @@ export default function AlertFeed({
         severity: c.regulatory_risk === "HIGH" ? "active_breach" : "warning",
       }));
 
-    return [...samples, ...vehicleAlerts, ...docs]
+    const contextItems: HistoryItem[] = Object.values(
+      contexts[historyVehicleId] ?? {}
+    ).map((item: VehicleContext, i) => ({
+      id: `context-${item.context_kind}-${item.timestamp ?? i}`,
+      kind: "context",
+      timestamp: item.timestamp,
+      badge: "CONTEXT",
+      title: CONTEXT_KIND_LABEL[item.context_kind] ?? item.context_kind,
+      detail: `${contextSummary(item)} · source ${item.source_asset_id}`,
+      severity: isAttention(item) ? "warning" : "normal",
+    }));
+
+    return [...samples, ...vehicleAlerts, ...contextItems, ...docs]
       .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
       .slice(0, 80);
-  }, [historyVehicleId, history, alerts, compliance]);
+  }, [historyVehicleId, history, alerts, compliance, contexts]);
 
   // New alerts are prepended. Keep the visible rows in place instead of
   // pushing the list (and the rest of the page) down.
@@ -926,6 +1056,7 @@ export default function AlertFeed({
                 key={incident.incident_id}
                 incident={incident}
                 now={now}
+                contexts={contexts[incident.vehicle_id]}
                 onSelect={onSelect}
               />
             ))}
@@ -992,7 +1123,8 @@ export default function AlertFeed({
                     onClick={() =>
                       downloadComplianceCsv(
                         filteredCompliance,
-                        docsSelectedVehicle?.vehicle_name
+                        docsSelectedVehicle?.vehicle_name,
+                        contexts
                       )
                     }
                     disabled={filteredCompliance.length === 0}
@@ -1008,7 +1140,8 @@ export default function AlertFeed({
                         docsSelectedVehicle?.vehicle_name ?? "All vehicles",
                         docsVehicleFilter || "all",
                         filteredIncidents,
-                        filteredCompliance
+                        filteredCompliance,
+                        contexts
                       )
                     }
                     disabled={filteredIncidents.length === 0}

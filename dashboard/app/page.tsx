@@ -728,6 +728,7 @@ export default function Dashboard() {
               alerts={alerts}
               compliance={compliance}
               history={history}
+              contexts={contexts}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               canShowAllNormal={canShowAllNormal(vehicles, connected, Date.now())}
