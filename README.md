@@ -4,6 +4,13 @@
 
 Provides event-time temperature-excursion early warnings, unconfirmed suspected causes, and durable incident evidence through a Condense-hosted Kafka application. Demo temperature profiles are synthetic, not validated pharmaceutical limits. Evidence is not certified compliance or tamper-evident storage.
 
+## Contributors
+
+- Siri N Shetty — [@siri-n-shetty](https://github.com/siri-n-shetty)
+- Shashwat Solanki — [@ShashwatSolanki](https://github.com/ShashwatSolanki)
+
+Both contributors authored commits on the default branch. GitHub also lists them in **Insights → Contributors**; refresh that page if the sidebar looks stale.
+
 ## Submission artifacts
 
 - [Architecture diagram](docs/architecture.md)
