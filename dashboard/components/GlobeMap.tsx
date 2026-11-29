@@ -30,6 +30,7 @@ const CESIUM_JS = `${CESIUM_CDN}/Cesium.js`;
 const MAX_HEAT_CELLS = 400;
 const MAX_LOCAL_VEHICLES = 200;
 const MAX_PATH_POINTS = 80;
+const MAX_JUMP_DEGREES = 0.5;
 
 const CELL_SIZE: Record<Exclude<Lod, "local">, number> = {
   global: 12,
@@ -137,13 +138,20 @@ function validPosition(v: Vehicle | undefined): v is Vehicle {
   );
 }
 
-// Drop invalid points. The line connects only observed GPS samples; the API
-// removes stale vehicles and trail points before they reach the globe.
+function longitudeDelta(a: number, b: number): number {
+  const delta = Math.abs(a - b);
+  return Math.min(delta, 360 - delta);
+}
+
+// Split the trail at implausible jumps so a telemetry feed that relocates a
+// truck between samples cannot draw random lines across the globe.
 function cleanPath(
   points: RawPathPoint[] | undefined,
   maxPoints = MAX_PATH_POINTS
-): PathPoint[] {
-  const cleaned: PathPoint[] = [];
+): PathPoint[][] {
+  const segments: PathPoint[][] = [];
+  let current: PathPoint[] = [];
+  let count = 0;
 
   for (const point of points ?? []) {
     if (!Array.isArray(point) || point.length < 2) continue;
@@ -158,11 +166,23 @@ function cleanPath(
       continue;
     }
 
-    cleaned.push([lat, lon]);
-    if (cleaned.length >= maxPoints) break;
+    const next: PathPoint = [lat, lon];
+    const last = current[current.length - 1];
+    if (
+      last &&
+      (Math.abs(lat - last[0]) > MAX_JUMP_DEGREES ||
+        longitudeDelta(lon, last[1]) > MAX_JUMP_DEGREES)
+    ) {
+      if (current.length > 1) segments.push(current);
+      current = [];
+    }
+    current.push(next);
+    count += 1;
+    if (count >= maxPoints) break;
   }
 
-  return cleaned;
+  if (current.length > 1) segments.push(current);
+  return segments;
 }
 
 function pathPositions(
@@ -673,22 +693,33 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
     );
 
     if (validPosition(selected)) {
-      const trail = cleanPath(selected.trail, 64);
+      const trailSegments = cleanPath(selected.trail, 64);
+      const trailPoints = trailSegments.reduce(
+        (total, segment) => total + segment.length,
+        0
+      );
       containerRef.current?.setAttribute(
         "data-trail-points",
-        String(trail.length)
+        String(trailPoints)
+      );
+      containerRef.current?.setAttribute(
+        "data-trail-segments",
+        String(trailSegments.length)
       );
 
       upsertVehicle(selected, true);
-      upsertPath(
-        "selected:trail",
-        trail,
-        severityColor(Cesium, selected.severity),
-        3,
-        false
-      );
+      trailSegments.forEach((segment, index) => {
+        upsertPath(
+          `selected:trail:${index}`,
+          segment,
+          severityColor(Cesium, selected.severity),
+          3,
+          false
+        );
+      });
     } else {
       containerRef.current?.setAttribute("data-trail-points", "0");
+      containerRef.current?.setAttribute("data-trail-segments", "0");
     }
 
     entitiesRef.current.forEach((entity, key) => {

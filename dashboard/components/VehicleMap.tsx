@@ -54,6 +54,7 @@ const SEVERITY_RADIUS: Record<string, number> = {
 
 const MAX_MARKERS = 200;
 const MAX_PATH_POINTS = 400;
+const MAX_JUMP_DEGREES = 0.5;
 const CLUSTER_MIN_ZOOM = 13;
 
 const WEB_MERCATOR_METERS_PER_PIXEL = 156543.03392804097;
@@ -86,13 +87,20 @@ function validPosition(lat: unknown, lon: unknown): lat is number {
   );
 }
 
-// Drop invalid points. The line connects only observed GPS samples; the API
-// removes stale vehicles and trail points before they reach the map.
+function longitudeDelta(a: number, b: number): number {
+  const delta = Math.abs(a - b);
+  return Math.min(delta, 360 - delta);
+}
+
+// Split the trail at implausible jumps so a telemetry feed that relocates a
+// truck between samples cannot draw random lines across the map.
 function cleanPath(
   points: TrailPoint[] | undefined,
   maxPoints = MAX_PATH_POINTS
-): [number, number][] {
-  const cleaned: [number, number][] = [];
+): [number, number][][] {
+  const segments: [number, number][][] = [];
+  let current: [number, number][] = [];
+  let count = 0;
 
   for (const point of points ?? []) {
     if (!Array.isArray(point) || point.length < 2) continue;
@@ -100,11 +108,23 @@ function cleanPath(
     const lon = Number(point[1]);
     if (!validPosition(lat, lon)) continue;
 
-    cleaned.push([lat, lon]);
-    if (cleaned.length >= maxPoints) break;
+    const next: [number, number] = [lat, lon];
+    const last = current[current.length - 1];
+    if (
+      last &&
+      (Math.abs(lat - last[0]) > MAX_JUMP_DEGREES ||
+        longitudeDelta(lon, last[1]) > MAX_JUMP_DEGREES)
+    ) {
+      if (current.length > 1) segments.push(current);
+      current = [];
+    }
+    current.push(next);
+    count += 1;
+    if (count >= maxPoints) break;
   }
 
-  return cleaned;
+  if (current.length > 1) segments.push(current);
+  return segments;
 }
 
 function MapController({
@@ -281,7 +301,7 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
       ? vehicles.find((v) => v.vehicle_id === selectedVehicleId)
       : undefined;
 
-    const trail = useMemo(
+    const trailSegments = useMemo(
       () =>
         selected && selected.vehicle_id === selectedVehicleId
           ? cleanPath(selected.trail, 64)
@@ -381,9 +401,10 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
               </CircleMarker>
             ))}
 
-        {trail.length > 1 && (
+        {trailSegments.map((segment, index) => (
           <Polyline
-            positions={trail}
+            key={`trail-${index}`}
+            positions={segment}
             pathOptions={{
               color:
                 SEVERITY_COLOR[selected?.severity ?? "normal"] ?? "#22c55e",
@@ -392,7 +413,7 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
               interactive: false,
             }}
           />
-        )}
+        ))}
       </MapContainer>
     );
   }

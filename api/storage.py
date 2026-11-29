@@ -128,6 +128,22 @@ class Store:
             )
             return stale
 
+    def clear_vehicle_trails(self):
+        """Drop derived trail/route geometry persisted by an earlier process."""
+        with self.lock, self.db:
+            rows = self.db.execute("SELECT id,payload FROM vehicles").fetchall()
+            for vid, raw in rows:
+                data = json.loads(raw)
+                if data.get("trail") or data.get("route") or data.get("stops"):
+                    data["trail"] = []
+                    data["route"] = []
+                    data["stops"] = []
+                    self.db.execute(
+                        "UPDATE vehicles SET payload=? WHERE id=?",
+                        (json.dumps(data), vid),
+                    )
+            return len(rows)
+
     @staticmethod
     def _history_sample(vehicle_id, payload):
         """Return one persisted reading in the canonical telemetry shape.

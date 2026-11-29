@@ -28,6 +28,7 @@ PREFIX = os.getenv("TEAM_PREFIX", "git-configure_")
 TRAIL_LIMIT = 64
 TRAIL_WINDOW_SECONDS = 900
 TRAIL_GAP_SECONDS = 120
+MAX_TRAIL_JUMP_DEGREES = 0.5
 HISTORY_LIMIT = 120
 STALE_AFTER_SECONDS = 45
 
@@ -95,6 +96,16 @@ def valid_position(lat, lon) -> bool:
     )
 
 
+def trail_jump_ok(lat1, lon1, lat2, lon2) -> bool:
+    """Reject a breadcrumb that would relocate the vehicle implausibly far."""
+    lon_delta = abs(lon1 - lon2)
+    lon_delta = min(lon_delta, 360 - lon_delta)
+    return (
+        abs(lat1 - lat2) <= MAX_TRAIL_JUMP_DEGREES
+        and lon_delta <= MAX_TRAIL_JUMP_DEGREES
+    )
+
+
 def valid_vehicle_payload(data) -> bool:
     vid = data.get("vehicle_id")
     return isinstance(vid, str) and bool(VALID_VEHICLE_ID.match(vid))
@@ -122,6 +133,10 @@ def enrich_telemetry(data: dict) -> dict:
         if valid_position(lat, lon):
             point = [round(float(lat), 6), round(float(lon), 6)]
             if records and event_seconds - records[-1][0] > TRAIL_GAP_SECONDS:
+                records.clear()
+            if records and not trail_jump_ok(
+                records[-1][1], records[-1][2], point[0], point[1]
+            ):
                 records.clear()
             if records and list(records[-1][1:]) == point:
                 records[-1] = (event_seconds, point[0], point[1])
@@ -268,6 +283,7 @@ async def lifespan(_app):
     global store
     store = Store(os.getenv("API_STATE_DB", str(Path(__file__).with_name("coldchain_api.sqlite3"))))
     prune_stale_vehicles()
+    store.clear_vehicle_trails()
     with runtime_lock:
         runtime.update(kafka_status="waiting", last_received_at=None, last_error=None)
     stopping = Event()

@@ -221,6 +221,26 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("FRESH", store.temp_history())
         store.close()
 
+    def test_restart_clears_persisted_trail_geometry(self):
+        store = Store(self.api_path)
+        store.ingest(
+            "telemetry",
+            reading(
+                0,
+                trail=[[10.0, 20.0], [10.1, 20.1]],
+                route=[[1.0, 2.0]],
+                stops=[[3.0, 4.0]],
+            ),
+            iso(BASE),
+        )
+        self.assertTrue(store.records("vehicles")[0]["trail"])
+        store.clear_vehicle_trails()
+        vehicle = store.records("vehicles")[0]
+        self.assertEqual(vehicle["trail"], [])
+        self.assertEqual(vehicle["route"], [])
+        self.assertEqual(vehicle["stops"], [])
+        store.close()
+
     def test_enrichment_publishes_only_observed_gps_trail(self):
         import api.main as api
 
@@ -244,6 +264,14 @@ class PersistenceTests(unittest.TestCase):
                 api.current_network(),
                 {"depots": [], "stops": [], "route_source": "gps_trail"},
             )
+
+            jumped = api.enrich_telemetry({
+                "vehicle_id": "GPS-7",
+                "timestamp": iso(BASE + 15),
+                "latitude": 40.0,
+                "longitude": -150.0,
+            })
+            self.assertEqual(jumped["trail"], [[40.0, -150.0]])
         finally:
             with api.state_lock:
                 api.trail_records.clear()
