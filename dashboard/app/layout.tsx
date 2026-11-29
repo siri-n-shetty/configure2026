@@ -9,8 +9,8 @@ import "@fontsource/space-mono/latin-700.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ColdChain Intelligence",
-  description: "Real-time fleet telemetry and context monitoring powered by Condense",
+  title: "Cargora",
+  description: "Cargo journeys, vehicle observations and clear decisions powered by Condense",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
