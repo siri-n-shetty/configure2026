@@ -81,22 +81,22 @@ function Row({
   highlight?: boolean;
 }) {
   return (
-    <div className={`flex items-baseline justify-between gap-4 border-b border-[#202832] py-3 last:border-0 ${
-      highlight ? "bg-amber-500/5 -mx-3 px-3 rounded" : ""
+    <div className={`flex items-start justify-between gap-6 border-b border-[#202832] py-4 last:border-0 ${
+      highlight ? "bg-amber-500/5 -mx-4 px-4 rounded" : ""
     }`}>
-      <span className="text-sm text-[#8b95a3]">
+      <span className="shrink-0 flex items-center gap-1.5 text-sm text-[#8b95a3]">
         {label}
         {source && (
-          <span className={`ml-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
-            source === "received" 
-              ? "bg-blue-500/15 text-blue-400" 
+          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+            source === "received"
+              ? "bg-blue-500/15 text-blue-400"
               : "bg-purple-500/15 text-purple-400"
           }`}>
             {source}
           </span>
         )}
       </span>
-      <span className={`text-right text-sm font-medium text-[#e6eaf0] ${valueClass ?? ""}`}>{value}</span>
+      <span className={`text-right text-sm font-medium text-[#e6eaf0] max-w-[55%] leading-relaxed ${valueClass ?? ""}`}>{value}</span>
     </div>
   );
 }
@@ -219,7 +219,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         )}
 
         {/* ── Stats - Better organized ───────────────────────────────── */}
-        <div className="px-6 pt-4 pb-2">
+        <div className="px-6 pt-5 pb-2">
           <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-3">
             Vehicle Telemetry
           </h3>
@@ -380,30 +380,38 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                     </div>
                     <p className="text-sm leading-relaxed text-[#c7ced8] mb-3">{item.message}</p>
                     <div className="border-t border-[#202832] pt-3">
-                      <span className={`text-xs font-medium ${attention ? "text-amber-400" : "text-green-400"}`}>
-                        {attention ? "⚠ Why attention: " : "✓ Why nominal: "}
+                      <span className={`text-xs font-semibold ${attention ? "text-amber-400" : "text-green-400"} block mb-2`}>
+                        {attention ? "⚠ Why attention:" : "✓ Why nominal:"}
                       </span>
-                      <span className="text-xs text-[#8b95a3]">
-                        {attention && reasons.length
-                          ? reasons.join(" · ")
-                          : contextNominalNote(kind)}
-                      </span>
+                      {attention && reasons.length ? (
+                        <ul className="space-y-1">
+                          {reasons.map((reason, ri) => (
+                            <li key={ri} className="flex items-start gap-2 text-xs text-[#8b95a3]">
+                              <span className="mt-0.5 text-amber-500/60 shrink-0">·</span>
+                              {reason}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <span className="text-xs text-[#8b95a3]">{contextNominalNote(kind)}</span>
+                      )}
                     </div>
                     <details className="mt-3">
                       <summary className="cursor-pointer text-xs text-blue-400 hover:text-blue-300 font-medium">
                         Show all observed fields
                       </summary>
-                      <div className="mt-3 flex flex-wrap gap-2">
+                      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
                         {(keys[kind] ?? [])
                           .filter((key) => item.metrics?.[key] != null)
                           .map((key) => (
-                            <span
-                              key={key}
-                              className="rounded-lg border border-[#202832] bg-[#0d1218] px-2 py-1 text-xs text-[#c7ced8]"
-                            >
-                              <span className="text-[#6b7280]">{key.replace(/_/g, " ")}:</span>{" "}
-                              <span className="font-mono">{metricText(item.metrics[key])}</span>
-                            </span>
+                            <div key={key} className="flex items-baseline justify-between gap-2">
+                              <span className="text-[10px] text-[#6b7280] truncate">
+                                {key.replace(/_/g, " ")}
+                              </span>
+                              <span className="font-mono text-xs text-[#c7ced8] shrink-0">
+                                {metricText(item.metrics[key])}
+                              </span>
+                            </div>
                           ))}
                       </div>
                     </details>

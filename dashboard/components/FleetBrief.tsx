@@ -145,24 +145,27 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                       key={row.vehicle_id}
                       type="button"
                       onClick={() => onSelect(row.vehicle_id)}
-                      className={`flex w-full items-center gap-3 rounded-lg border px-3 py-3 text-left transition-all hover:scale-[1.02] hover:shadow-md ${LEVEL_BG[row.level] ?? "bg-gray-500/10 border-gray-500/30"}`}
+                      className={`flex w-full flex-col gap-2 rounded-lg border px-3 py-3 text-left transition-all hover:scale-[1.02] hover:shadow-md ${LEVEL_BG[row.level] ?? "bg-gray-500/10 border-gray-500/30"}`}
                       title={`Open ${row.vehicle_id} details`}
                     >
-                      <span className="flex-shrink-0 w-7 h-7 rounded-full bg-amber-500/30 flex items-center justify-center text-sm font-bold text-amber-400">
-                        {index + 1}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-base font-bold text-white">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/30 flex items-center justify-center text-xs font-bold text-amber-400">
+                          {index + 1}
+                        </span>
+                        <span className="font-medium text-sm text-[#c7ced8] truncate">
                           {row.vehicle_id}
-                        </div>
+                        </span>
                       </div>
                       {row.metrics.engine_temp_c != null && (
-                        <span
-                          className="font-mono text-xl font-bold flex-shrink-0"
-                          style={{ color: row.metrics.engine_temp_c > 100 ? "#f59e0b" : "#22c55e" }}
-                        >
-                          {numberText(row.metrics.engine_temp_c, "°C")}
-                        </span>
+                        <div className="pl-8 flex items-baseline gap-2">
+                          <span
+                            className="font-mono text-2xl font-bold leading-none"
+                            style={{ color: row.metrics.engine_temp_c > 100 ? "#f59e0b" : "#22c55e" }}
+                          >
+                            {numberText(row.metrics.engine_temp_c, "°C")}
+                          </span>
+                          <span className="text-[10px] text-[#6b7280]">engine temp</span>
+                        </div>
                       )}
                     </button>
                   ))}
