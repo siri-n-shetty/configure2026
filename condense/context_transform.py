@@ -93,11 +93,12 @@ def _number(data, dotted):
 
 
 def _zone_id(latitude, longitude):
-    lat_value, lon_value = _finite(latitude), _finite(longitude)
-    if lat_value is None or lon_value is None:
+    if isinstance(latitude, bool) or isinstance(longitude, bool) or not isinstance(latitude, (int, float)) or not isinstance(longitude, (int, float)):
         return None
-    lat_cell = round(lat_value / ZONE_SIZE_DEGREES)
-    lon_cell = round(lon_value / ZONE_SIZE_DEGREES)
+    if not math.isfinite(latitude) or not math.isfinite(longitude) or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None
+    lat_cell = math.floor(latitude / ZONE_SIZE_DEGREES + 1e-9)
+    lon_cell = math.floor(longitude / ZONE_SIZE_DEGREES + 1e-9)
     return f"observed-{lat_cell:+04d}-{lon_cell:+04d}"
 
 
@@ -117,11 +118,13 @@ def _base_event(source, raw, asset_id, timestamp, seconds, vehicle_id, metrics, 
         "source": CONTEXT_SOURCE,
         "context_kind": source,
         "source_asset_id": asset_id,
+        "run_id": raw.get("run_id"),
         "rule_version": CONTEXT_SOURCE,
         "context": {
             "timestamp": timestamp,
             "context_kind": source,
             "source_asset_id": asset_id,
+            "run_id": raw.get("run_id"),
             "message": message,
             "severity": severity,
             "metrics": metrics,
@@ -227,7 +230,8 @@ def _geofence_event(raw, timestamp, seconds, vehicle_id, asset_id, state):
     zone = _zone_id(raw.get("latitude"), raw.get("longitude"))
     if zone is None:
         return None
-    previous = state.get(f"zone:{vehicle_id}")
+    key = f"zone:{vehicle_id}:{asset_id}:{raw.get('run_id') or ''}"
+    previous = state.get(key)
     metrics = {
         "zone_id": zone,
         "previous_zone_id": previous,
@@ -238,17 +242,15 @@ def _geofence_event(raw, timestamp, seconds, vehicle_id, asset_id, state):
         "fix_type": raw.get("fix_type"),
     }
     if previous is None:
-        state[f"zone:{vehicle_id}"] = zone
-        return "normal", metrics, f"Initial observed zone {zone}."
+        state[key] = zone
+        return [("normal", metrics, f"Initial observed zone {zone}; entry time is not known.")]
     if previous == zone:
         return None
-    state[f"zone:{vehicle_id}"] = zone
-    metrics["transition"] = "enter"
-    return (
-        "warning",
-        metrics,
-        f"Observed zone entry {zone} after {previous} (grid observation, not a configured geofence).",
-    )
+    state[key] = zone
+    return [
+        ("normal", {**metrics, "zone_id": previous, "transition": "exit"}, f"Observed zone exit {previous} (grid observation)."),
+        ("warning", {**metrics, "transition": "enter"}, f"Observed zone entry {zone} after {previous} (grid observation, not a configured geofence)."),
+    ]
 
 
 class ContextRules:
@@ -296,24 +298,23 @@ class ContextRules:
             severity, metrics, message = _health_event(raw, timestamp, seconds, vehicle_id, asset_id)
             if not _summary_allowed(self.state, key, seconds, SUMMARY_SECONDS[source]):
                 return []
+            results = [(severity, metrics, message)]
         elif source == "driver-behavior":
             severity, metrics, message = _driver_event(raw, timestamp, seconds, vehicle_id, asset_id)
             if not _summary_allowed(self.state, key, seconds, SUMMARY_SECONDS[source]):
                 return []
+            results = [(severity, metrics, message)]
         elif source == "logistics":
             severity, metrics, message = _logistics_event(raw, timestamp, seconds, vehicle_id, asset_id)
             if not _summary_allowed(self.state, key, seconds, SUMMARY_SECONDS[source]):
                 return []
+            results = [(severity, metrics, message)]
         else:
             result = _geofence_event(raw, timestamp, seconds, vehicle_id, asset_id, self.state)
             if result is None:
                 return []
-            severity, metrics, message = result
+            results = result
 
-        event = _base_event(
-            source, raw, asset_id, timestamp, seconds, vehicle_id,
-            metrics, message, severity,
-        )
         method = ("matching_vehicle_id" if direct_match else
                   "synthetic_stream_index" if self.active_ids else "unassociated_source_asset")
         association = {
@@ -321,9 +322,15 @@ class ContextRules:
             "correlation_slot_count": len(self.active_ids),
             "correlation_slot": self.active_ids.index(vehicle_id) + 1 if vehicle_id in self.active_ids else None,
         }
-        event.update(association)
-        event["context"].update(association)
-        return [json.loads(json.dumps(event, allow_nan=False))]
+        events = []
+        for severity, metrics, message in results:
+            event = _base_event(source, raw, asset_id, timestamp, seconds, vehicle_id, metrics, message, severity)
+            if source == "geofence":
+                event["alert_id"] += f":{metrics.get('transition', 'observed')}:{metrics['zone_id']}"
+            event.update(association)
+            event["context"].update(association)
+            events.append(json.loads(json.dumps(event, allow_nan=False)))
+        return events
 
 
 REQUIRED_ENV = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_USERNAME", "KAFKA_PASSWORD")
