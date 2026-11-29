@@ -170,6 +170,19 @@ function AlertCard({
   const bg = SEVERITY_BG[alert.severity] ?? "bg-gray-500/10 border-gray-500/30";
   const isWarning = alert.severity === "warning";
 
+  // Extract key metrics from the alert
+  const metrics = alert.metrics as Record<string, unknown> | undefined;
+  const metricItems: string[] = [];
+  if (metrics) {
+    if (typeof metrics.speed_kmh === "number") metricItems.push(`Speed: ${metrics.speed_kmh.toFixed(0)} km/h`);
+    if (typeof metrics.engine_temp_c === "number") metricItems.push(`Engine: ${metrics.engine_temp_c.toFixed(1)}°C`);
+    if (typeof metrics.coolant_temp_c === "number") metricItems.push(`Coolant: ${metrics.coolant_temp_c.toFixed(1)}°C`);
+    if (metrics.phone_detected === true) metricItems.push("Phone detected");
+    if (metrics.seatbelt_fastened === false) metricItems.push("Seatbelt unfastened");
+    if (metrics.eyes_closed === true) metricItems.push("Eyes closed");
+    if (typeof metrics.zone_id === "string" && metrics.transition === "enter") metricItems.push(`Entered zone`);
+  }
+
   return (
     <button
       type="button"
@@ -177,48 +190,45 @@ function AlertCard({
       className={`w-full rounded-xl border ${bg} p-4 text-left transition-all hover:scale-[1.01] hover:shadow-lg mb-3`}
       title="Select vehicle and centre map"
     >
-      {/* Header with status badge */}
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <span 
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wide ${
-            isWarning 
-              ? "bg-amber-500/25 text-amber-300 border border-amber-500/40" 
-              : "bg-green-500/20 text-green-400 border border-green-500/30"
-          }`}
-        >
+      {/* Header row */}
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <div className="flex items-center gap-2">
           <span 
-            className="h-2.5 w-2.5 rounded-full animate-pulse" 
+            className="h-3 w-3 rounded-full animate-pulse" 
             style={{ background: color, boxShadow: `0 0 10px ${color}` }} 
           />
-          {SEV_LABEL[alert.severity] ?? alert.severity}
-        </span>
-        <span className="text-right text-xs leading-tight text-[#8b95a3]">
-          <span className="block">Context: {relativeTime(alert.timestamp, now)}</span>
-          <span className="block text-[10px] opacity-70">
-            Telemetry: {relativeTime(alert.updated_at ?? alert.timestamp, now)}
-          </span>
+          <span className="text-base font-bold text-[#e6eaf0]">{alert.vehicle_name}</span>
+        </div>
+        <span className="text-xs text-[#6b7280]">
+          {relativeTime(alert.timestamp, now)}
         </span>
       </div>
 
-      {/* Vehicle name - larger and more prominent */}
-      <div className="text-lg font-bold text-[#e6eaf0] mb-2">{alert.vehicle_name}</div>
-
-      {/* Context type badge */}
+      {/* Context type */}
       {alert.context_kind && (
-        <div className="flex items-center gap-2 mb-3">
-          <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-medium">
+        <div className="mb-2">
+          <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
             {CONTEXT_KIND_LABEL[alert.context_kind] ?? alert.context_kind.replace(/_/g, " ")}
-          </span>
-          <span className="text-xs text-[#6b7280]">
-            Source: {alert.source_asset_id ?? "Condense simulator"}
           </span>
         </div>
       )}
 
-      {/* Message - more readable */}
-      <p className="text-sm leading-relaxed text-[#c7ced8] border-t border-white/10 pt-3">
-        {alert.message}
-      </p>
+      {/* Why attention - the main message */}
+      <div className="bg-amber-500/10 rounded-lg p-3 mb-2">
+        <div className="text-xs text-amber-400 font-semibold mb-1">Why attention:</div>
+        <p className="text-sm text-[#e6eaf0]">{alert.message}</p>
+      </div>
+
+      {/* Key metrics */}
+      {metricItems.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {metricItems.map((item, i) => (
+            <span key={i} className="px-2 py-1 rounded bg-[#111820] text-xs text-[#c7ced8]">
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
     </button>
   );
 }

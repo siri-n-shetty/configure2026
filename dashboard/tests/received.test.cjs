@@ -34,14 +34,14 @@ test("stale context and lost telemetry do not claim current health warnings", ()
   assert.equal(displayReceivedVehicle(raw, stale, now, false).severity, "unknown");
   assert.equal(receivedWarnings([raw], stale, now).length, 0);
 });
-test("multiple context warnings aggregate without inventing cargo values", () => {
+test("multiple context warnings produce separate cards per context kind", () => {
   const raw = vehicle("fleet-a");
   const contexts = { "vehicle-health": context(), "driver-behavior": { ...context(), context_kind: "driver-behavior", metrics: { seatbelt_fastened: false } } };
   const v = displayReceivedVehicle(raw, contexts, now, true);
   const cards = receivedWarnings([v], { "fleet-a": contexts }, now);
-  assert.equal(cards.length, 1);
-  assert.match(cards[0].message, /coolant level/);
-  assert.match(cards[0].message, /seatbelt/);
+  assert.equal(cards.length, 2); // One card per context kind
+  assert.ok(cards.some(c => c.message.includes("coolant level")));
+  assert.ok(cards.some(c => c.message.includes("seatbelt")));
   assert.equal(cards[0].current_temp, undefined);
 });
 test("out-of-order telemetry cannot replace the newest received sample", () => {

@@ -9,6 +9,7 @@ import {
 import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import FleetBrief from "../components/FleetBrief";
+import FleetKPIStrip from "../components/FleetKPIStrip";
 import ReplayControls from "../components/ReplayControls";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
 import { isReplaySession, REPLAY_URL, type ReplaySession } from "../lib/replay";
@@ -642,6 +643,12 @@ export default function Dashboard() {
   const attentionVehicles = displayVehicles.filter(
     (v) => v.severity === "warning"
   ).length;
+  
+  // Calculate stream lag from last event time
+  const streamLag = streamStatus?.last_event_time
+    ? Math.max(0, (effectiveNow - new Date(streamStatus.last_event_time).getTime()) / 1000)
+    : null;
+  
   const selectedVehicle = displayVehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
@@ -771,7 +778,16 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(860px,calc(100%-2rem))]">
+          {/* KPI Strip */}
+          <div className="pointer-events-auto absolute right-4 top-4 z-[1000]">
+            <FleetKPIStrip 
+              vehicles={displayVehicles} 
+              streamLag={streamLag} 
+              now={effectiveNow} 
+            />
+          </div>
+
+          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(720px,calc(100%-2rem))]">
             <FleetBrief brief={brief} onSelect={selectVehicle} />
           </div>
 
