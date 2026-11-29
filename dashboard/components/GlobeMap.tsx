@@ -10,6 +10,7 @@ import {
 import type { Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
 import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
+import { truckMarkerImage } from "../lib/truckMarker";
 
 type CesiumNS = any;
 type Lod = "global" | "regional" | "local";
@@ -507,11 +508,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
         entity = viewer.entities.add({
           id: key,
           position,
-          point: {
-            pixelSize: isSelected ? 18 : 12,
-            color,
-            outlineColor: Cesium.Color.WHITE.withAlpha(0.85),
-            outlineWidth: isSelected ? 4 : 2,
+          billboard: {
+            image: truckMarkerImage(v.severity, isSelected),
+            width: isSelected ? 40 : 32,
+            height: isSelected ? 40 : 32,
           },
           label: {
             text: labelText,
@@ -520,15 +520,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, GlobeMapProps>(function GlobeMap(
             outlineColor: Cesium.Color.BLACK,
             outlineWidth: 3,
             style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-            pixelOffset: new Cesium.Cartesian2(0, -20),
+            pixelOffset: new Cesium.Cartesian2(0, -28),
           },
         });
         entitiesRef.current.set(key, entity);
       } else {
         entity.position = position;
-        entity.point.pixelSize = isSelected ? 18 : 12;
-        entity.point.color = color;
-        entity.point.outlineWidth = isSelected ? 4 : 2;
+        entity.billboard.image = truckMarkerImage(v.severity, isSelected);
+        entity.billboard.width = isSelected ? 40 : 32;
+        entity.billboard.height = isSelected ? 40 : 32;
         entity.label.text = labelText;
         entity.label.font = isSelected
           ? "700 12px sans-serif"

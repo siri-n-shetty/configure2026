@@ -698,7 +698,7 @@ function Dashboard() {
     <div className="flex h-screen flex-col overflow-hidden bg-[#080b10] text-[#e6eaf0]">
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b ui-hairline px-4 py-2">
         <div className="flex items-baseline gap-2 text-sm font-medium">
-          ColdChain
+          Cargora
           <span className="hidden text-[10px] font-normal ui-muted sm:inline">
             {mode === "replay" ? "/ Condense recorded replay" : "/ Condense live"}
           </span>

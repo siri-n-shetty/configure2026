@@ -20,7 +20,7 @@ export default function WelcomePage({ onEnter }: Props) {
       <div className="cargo-welcome-glow" aria-hidden="true" />
       <div className="cargo-welcome-content relative mx-auto flex h-full max-w-6xl flex-col px-6 py-5 sm:px-10">
         <header className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 pb-4">
-          <span className="flex items-center gap-2 text-base font-semibold"><span className="h-2 w-2 rounded-full bg-teal-300" aria-hidden="true" />ColdChain</span>
+          <span className="flex items-center gap-2 text-base font-semibold"><span className="h-2 w-2 rounded-full bg-teal-300" aria-hidden="true" />Cargora</span>
           <span className="text-xs text-[#a5afbc]">Cargo journeys, clearer decisions</span>
         </header>
 

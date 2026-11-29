@@ -9,10 +9,12 @@ import {
   useState,
 } from "react";
 import type { Map as LeafletMap } from "leaflet";
+import { icon } from "leaflet";
 import {
   MapContainer,
   TileLayer,
   CircleMarker,
+  Marker,
   Popup,
   Polyline,
   Tooltip,
@@ -22,6 +24,7 @@ import "leaflet/dist/leaflet.css";
 import type { TrailPoint, Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
 import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
+import { truckMarkerImage } from "../lib/truckMarker";
 
 const SEVERITY_COLOR: Record<string, string> = {
   warning: "#d4a72c",
@@ -370,19 +373,16 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
               </CircleMarker>
             ))
           : markers.map((v) => (
-              <CircleMarker
+              <Marker
                 key={v.vehicle_id}
-                center={[v.latitude as number, v.longitude as number]}
-                radius={
-                  (SEVERITY_RADIUS[v.severity] ?? 10) +
-                  (v.vehicle_id === selectedVehicleId ? 4 : 0)
-                }
-                pathOptions={{
-                  color: v.vehicle_id === selectedVehicleId ? "#e6eaf0" : "#080b10",
-                  weight: v.vehicle_id === selectedVehicleId ? 2 : 1,
-                  fillColor: SEVERITY_COLOR[v.severity] ?? "#8b95a3",
-                  fillOpacity: 0.95,
-                }}
+                position={[v.latitude as number, v.longitude as number]}
+                icon={icon({
+                  iconUrl: truckMarkerImage(v.severity, v.vehicle_id === selectedVehicleId),
+                  iconSize: v.vehicle_id === selectedVehicleId ? [40, 40] : [32, 32],
+                  iconAnchor: v.vehicle_id === selectedVehicleId ? [20, 20] : [16, 16],
+                  popupAnchor: [0, -18],
+                })}
+                title={`Vehicle ${v.vehicle_id}: ${severityLabel(v.severity)}`}
                 eventHandlers={{ click: () => onSelect?.(v.vehicle_id) }}
               >
                 <Popup>
@@ -402,7 +402,7 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
                     <div>{severityLabel(v.severity)}</div>
                   </div>
                 </Popup>
-              </CircleMarker>
+              </Marker>
             ))}
 
         {trailSegments.map((segment, index) => (
