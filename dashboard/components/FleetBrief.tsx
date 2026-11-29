@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { VehicleContext } from "../app/page";
 import type { Brief } from "../lib/brief";
 import { attentionCount } from "../lib/brief";
-import { contextReasons } from "../lib/context";
+import { contextReasons, summarizeDriverBehavior } from "../lib/context";
 import type { ContextsByVehicle } from "../lib/context";
 import { isFresh } from "../lib/status";
 import {
@@ -114,6 +114,11 @@ function observedNumber(value: unknown, suffix = "", digits = 1): string {
   return number == null ? "Not received" : `${number.toFixed(digits)}${suffix}`;
 }
 
+function areaCount(hit: number, total: number, suffix = ""): string {
+  if (total <= 0) return "Not received";
+  return `${hit} of ${total}${suffix}`;
+}
+
 function observedBoolean(
   value: unknown,
   yesText: string,
@@ -155,18 +160,21 @@ export default function FleetBrief({
     null;
   const density = brief?.driver_behavior_density[0] ?? null;
   const dwell = brief?.geofence_dwell[0] ?? null;
-  const driverVehicleId =
-    selectedVehicleId && contexts[selectedVehicleId]?.["driver-behavior"]
-      ? selectedVehicleId
-      : ranking.find((row) => contexts[row.vehicle_id]?.["driver-behavior"])?.vehicle_id ??
-        Object.keys(contexts).find((id) => contexts[id]?.["driver-behavior"]) ??
-        null;
-  const driver: VehicleContext | undefined = driverVehicleId
-    ? contexts[driverVehicleId]?.["driver-behavior"]
+  const nowMs = now ?? Date.now();
+  const driverArea = summarizeDriverBehavior(contexts, nowMs);
+  // Per-vehicle signals appear only for a real selection. Without one, the
+  // card is an area summary and never promotes a single received source asset.
+  const selectedDriver = selectedVehicleId
+    ? contexts[selectedVehicleId]?.["driver-behavior"]
     : undefined;
+  const driver: VehicleContext | undefined =
+    selectedDriver && isFresh(selectedDriver.timestamp, nowMs)
+      ? selectedDriver
+      : undefined;
+  const driverVehicleId = driver ? selectedVehicleId : null;
   const driverMetrics = driver?.metrics ?? {};
   const driverReasons = driver ? contextReasons("driver-behavior", driverMetrics) : [];
-  const driverFresh = driver ? isFresh(driver.timestamp, now ?? Date.now()) : false;
+  const driverFresh = Boolean(driver);
   const phone = observedBoolean(driverMetrics.phone_detected, "Phone in hand", "No phone", true);
   const eyes = observedBoolean(driverMetrics.eyes_closed, "Closed", "Open", true);
   const seatbelt = observedBoolean(
@@ -178,6 +186,13 @@ export default function FleetBrief({
   const contextSpeed = finiteMetric(driverMetrics.speed_kmh);
   const braking = finiteMetric(driverMetrics.longitudinal_acceleration_mps2);
   const lateral = finiteMetric(driverMetrics.lateral_acceleration_mps2);
+  const areaSourceList = driverArea.source_asset_ids.join(", ");
+  const areaSourcesVisible = driverArea.source_asset_ids.slice(0, 2).join(", ");
+  const extraSources = Math.max(0, driverArea.source_asset_ids.length - 2);
+  const areaReasonText = driverArea.warning_reasons
+    .slice(0, 3)
+    .map((entry) => `${entry.label} (${entry.count})`)
+    .join(" · ");
   const areaCell = area ? formatObservedCell(area.cell_id) : null;
   const dwellCell = dwell ? formatObservedCell(dwell.cell_id) : null;
 
@@ -390,12 +405,19 @@ export default function FleetBrief({
                       <span className="text-lg">🚗</span>
                       <span className="text-xs font-semibold text-gray-300">Driver behavior</span>
                     </div>
-                    {driver && (
+                    {driver ? (
                       <span
                         className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-400"
                         title={`Received ID ${driverVehicleId ?? ""}`}
                       >
                         {vehicleNumberLabel(driverVehicleId ?? "", vehicleNumbers)}
+                      </span>
+                    ) : (
+                      <span
+                        className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-gray-400"
+                        title="No vehicle selected · aggregated across fresh received context"
+                      >
+                        Area
                       </span>
                     )}
                   </div>
@@ -439,8 +461,111 @@ export default function FleetBrief({
                         Source {driver.source_asset_id} · received via context
                       </div>
                     </div>
+                  ) : driverArea.observations > 0 ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-gray-400">Area signals</span>
+                        <span className="text-[10px] text-green-400">
+                          {driverArea.observations} fresh observations
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <Signal
+                          label="Phone in hand"
+                          value={areaCount(driverArea.phone_in_hand, driverArea.phone_received)}
+                          tone={
+                            driverArea.phone_received === 0
+                              ? "neutral"
+                              : driverArea.phone_in_hand > 0
+                                ? "warn"
+                                : "good"
+                          }
+                          title="Count across fresh driver-behavior observations"
+                        />
+                        <Signal
+                          label="Eyes closed"
+                          value={areaCount(driverArea.eyes_closed, driverArea.eyes_received)}
+                          tone={
+                            driverArea.eyes_received === 0
+                              ? "neutral"
+                              : driverArea.eyes_closed > 0
+                                ? "warn"
+                                : "good"
+                          }
+                          title="Count across fresh driver-behavior observations"
+                        />
+                        <Signal
+                          label="Seatbelt fastened"
+                          value={areaCount(driverArea.seatbelt_fastened, driverArea.seatbelt_received)}
+                          tone={
+                            driverArea.seatbelt_received === 0
+                              ? "neutral"
+                              : driverArea.seatbelt_fastened < driverArea.seatbelt_received
+                                ? "warn"
+                                : "good"
+                          }
+                          title="Count across fresh driver-behavior observations"
+                        />
+                        <Signal
+                          label="Median speed"
+                          value={observedNumber(driverArea.median_speed_kmh, " km/h", 0)}
+                          tone={
+                            driverArea.median_speed_kmh != null && driverArea.median_speed_kmh > 80
+                              ? "warn"
+                              : "neutral"
+                          }
+                          title="Median across fresh driver-behavior observations"
+                        />
+                        <Signal
+                          label="Median longitudinal"
+                          value={observedNumber(driverArea.median_longitudinal_acceleration_mps2, " m/s²", 2)}
+                          tone={
+                            driverArea.median_longitudinal_acceleration_mps2 != null &&
+                            driverArea.median_longitudinal_acceleration_mps2 < -3
+                              ? "warn"
+                              : "neutral"
+                          }
+                          title="Median across fresh driver-behavior observations"
+                        />
+                        <Signal
+                          label="Median lateral"
+                          value={observedNumber(driverArea.median_lateral_acceleration_mps2, " m/s²", 2)}
+                          tone={
+                            driverArea.median_lateral_acceleration_mps2 != null &&
+                            Math.abs(driverArea.median_lateral_acceleration_mps2) > 3
+                              ? "warn"
+                              : "neutral"
+                          }
+                          title="Median across fresh driver-behavior observations"
+                        />
+                      </div>
+                      <div
+                        className={`rounded-md border px-2 py-1.5 ${
+                          driverArea.warnings > 0
+                            ? "border-amber-500/25 bg-amber-500/5"
+                            : "border-[#202832] bg-[#0d1218]"
+                        }`}
+                      >
+                        <div className="text-[10px] font-semibold text-[#c7ced8]">
+                          Warning rules crossed
+                        </div>
+                        <div className="mt-0.5 text-[11px] leading-relaxed text-[#c7ced8]">
+                          {driverArea.warnings} of {driverArea.observations} observations
+                          {areaReasonText ? ` · ${areaReasonText}` : ""}
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-gray-500" title={areaSourceList}>
+                        Source assets: {areaSourcesVisible}
+                        {extraSources > 0 ? ` · +${extraSources} more` : ""} · received via context
+                      </div>
+                      <div className="text-[10px] text-gray-600">
+                        {selectedVehicleId
+                          ? "No driver context for selected vehicle · showing area"
+                          : "No vehicle selected · area-wide summary"}
+                      </div>
+                    </div>
                   ) : (
-                    <div className="text-sm text-gray-500">No driver context received</div>
+                    <div className="text-sm text-gray-500">No fresh driver context received</div>
                   )}
                   {density && (
                     <div className="mt-3 border-t border-[#202832] pt-2">
