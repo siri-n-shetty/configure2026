@@ -10,6 +10,7 @@ import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import FleetBrief from "../components/FleetBrief";
 import FleetKPIStrip from "../components/FleetKPIStrip";
+import WelcomePage from "../components/WelcomePage";
 import ReplayControls from "../components/ReplayControls";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
 import { isReplaySession, REPLAY_URL, type ReplaySession } from "../lib/replay";
@@ -351,7 +352,12 @@ function SelectedVehiclePanel({
   );
 }
 
-export default function Dashboard() {
+export default function Home() {
+  const [entered, setEntered] = useState(false);
+  return entered ? <Dashboard /> : <WelcomePage onEnter={() => setEntered(true)} />;
+}
+
+function Dashboard() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [history, setHistory] = useState<Record<string, TelemetrySample[]>>({});

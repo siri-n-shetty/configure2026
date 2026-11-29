@@ -101,6 +101,139 @@ body {
   gap: 24px;
 }
 
+/* Welcome motion is decorative, subtle and optional. */
+.welcome-page {
+  position: relative;
+  isolation: isolate;
+}
+
+.welcome-orbit {
+  position: absolute;
+  top: 70px;
+  right: 5%;
+  width: min(45vw, 500px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid rgba(122, 167, 199, 0.12);
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.08), transparent 70%);
+  pointer-events: none;
+  animation: welcome-drift 16s ease-in-out infinite alternate;
+}
+
+.welcome-reveal,
+.welcome-feature {
+  animation: welcome-enter 600ms ease-out both;
+}
+
+@keyframes welcome-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes welcome-drift {
+  from { transform: translateY(0); }
+  to { transform: translateY(20px); }
+}
+
+.cargo-welcome {
+  height: 100dvh;
+  background: radial-gradient(ellipse at 85% 15%, #132c43 0%, transparent 55%),
+    radial-gradient(ellipse at 5% 95%, #172b2b 0%, transparent 50%), #080b10;
+}
+
+.cargo-welcome-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 65% 55%, rgba(245, 158, 11, 0.05), transparent 45%);
+}
+
+.cargo-title-accent {
+  color: #93d9ef;
+  background: linear-gradient(90deg, #93c5fd, #5eead4);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.cargo-story-card {
+  --chapter-color: #93c5fd;
+  --chapter-tint: rgba(59, 130, 246, 0.14);
+  border-color: var(--chapter-color);
+  border-color: color-mix(in srgb, var(--chapter-color) 30%, transparent);
+  background: linear-gradient(145deg, var(--chapter-tint), #101923);
+  border-top: 3px solid var(--chapter-color);
+}
+
+.cargo-story-card[data-accent="amber"] {
+  --chapter-color: #fcd34d;
+  --chapter-tint: rgba(245, 158, 11, 0.14);
+}
+
+.cargo-story-card[data-accent="teal"] {
+  --chapter-color: #5eead4;
+  --chapter-tint: rgba(20, 184, 166, 0.14);
+}
+
+.cargo-chapter { color: var(--chapter-color); }
+
+.cargo-story-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--chapter-tint);
+  font-size: 16px;
+}
+
+.cargo-road-background {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.cargo-road-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(8, 11, 16, .93), rgba(8, 11, 16, .72) 55%, rgba(8, 11, 16, .35)),
+    linear-gradient(0deg, rgba(8, 11, 16, .85), transparent 50%);
+}
+
+.cargo-road-markings { animation: cargo-road-roll 2.5s linear infinite; }
+.cargo-truck-travel { animation: cargo-travel 12s ease-in-out infinite alternate; }
+.cargo-truck-bob { animation: cargo-bob 1.2s ease-in-out infinite alternate; }
+.cargo-truck-wheel { animation: cargo-wheel 1.5s linear infinite; }
+
+@keyframes cargo-road-roll { to { transform: translateX(-135px); } }
+@keyframes cargo-travel { from { transform: translateX(-90px); } to { transform: translateX(65px); } }
+@keyframes cargo-bob { to { transform: translateY(-2px); } }
+@keyframes cargo-wheel { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .cargo-road-markings, .cargo-truck-travel, .cargo-truck-bob, .cargo-truck-wheel { animation: none; }
+}
+
+@media (max-height: 700px), (max-width: 639px) {
+  .cargo-welcome-story { gap: 16px; }
+  .cargo-welcome-title { font-size: 28px; }
+  .cargo-story-card { padding: 12px; }
+  .cargo-story-card p { margin-top: 4px; font-size: 12px; }
+  .cargo-story-card > div { margin-bottom: 6px; }
+}
+
+@media (max-height: 520px) {
+  .cargo-welcome-content { padding-top: 10px; padding-bottom: 10px; }
+  .cargo-welcome-story { gap: 10px; }
+  .cargo-welcome-title { font-size: 24px; }
+  .cargo-story-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cargo-welcome-story section > p { margin-top: 6px; margin-bottom: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-orbit, .welcome-reveal, .welcome-feature { animation: none; }
+}
+
 /* Status badge styles */
 .status-warning {
   background: var(--warning-bg);
