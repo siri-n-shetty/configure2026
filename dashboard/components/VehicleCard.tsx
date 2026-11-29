@@ -1,6 +1,7 @@
 "use client";
 
 import type { Vehicle } from "../app/page";
+import { cargoLabel } from "../lib/labels";
 
 const SEVERITY_BORDER: Record<string, string> = {
   normal:           "border-green-800",
@@ -83,7 +84,7 @@ export default function VehicleCard({ vehicle: v, onClick }: { vehicle: Vehicle;
       {/* Name + cargo */}
       <div className="text-xs font-bold text-white truncate">{v.vehicle_name}</div>
       <div className="text-xs text-gray-400 capitalize">
-        {v.cargo_type?.replace(/_/g, " ") ?? "—"}
+        {cargoLabel(v.cargo_type)}
       </div>
       {v.simulated && <div className="text-[10px] text-blue-300">Synthetic temperature demo</div>}
 

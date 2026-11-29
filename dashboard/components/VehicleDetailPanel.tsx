@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Vehicle, TempReading, VehicleContext } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
 import { isFresh } from "../lib/status";
+import { cargoLabel } from "../lib/labels";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
@@ -151,7 +152,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 {statusLabel}
               </span>
               <span className="text-xs text-gray-500 capitalize">
-                {v.cargo_type?.replace(/_/g, " ")}
+                {cargoLabel(v.cargo_type)}
               </span>
             </div>
           </div>
