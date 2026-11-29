@@ -1,14 +1,8 @@
 export const STALE_AFTER_MS = 45_000;
 
-// Alerts is a live operations feed. Normal recovers and unknown legacy
-// payloads belong in the durable History/Incidents/Docs record instead.
-export const LIVE_ALERT_SEVERITIES = new Set([
-  "warning",
-  "predicted_breach",
-  "active_breach",
-  "cold_breach",
-  "recovering",
-]);
+// Alerts is a live operations feed. Nominal and unknown observations belong
+// in the durable History record, not in the current warning feed.
+export const LIVE_ALERT_SEVERITIES = new Set(["warning"]);
 
 export function isFresh(timestamp: string | null | undefined, now: number): boolean {
   const ts = timestamp ? Date.parse(timestamp) : NaN;

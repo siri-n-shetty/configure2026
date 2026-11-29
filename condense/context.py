@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from datetime import datetime, timezone
 
 CONTEXT_SOURCE = "coldchain-context-v7"
@@ -98,20 +99,17 @@ def _base_event(source, raw, asset_id, timestamp, seconds, vehicle_id, metrics, 
     return {
         "alert_id": event_id,
         "vehicle_id": vehicle_id,
-        "vehicle_name": f"Truck-{vehicle_id[-4:]}",
-        "cargo_type": "context",
+        "vehicle_name": vehicle_id,
         "timestamp": timestamp,
         "severity": severity,
         "cause": source,
         "current_temp": None,
-        "setpoint_celsius": 0,
+        "setpoint_celsius": None,
         "predicted_breach_minutes": None,
         "message": message,
         "source": CONTEXT_SOURCE,
         "context_kind": source,
         "source_asset_id": asset_id,
-        "correlation_method": "synthetic_stream_index",
-        "simulated": True,
         "rule_version": CONTEXT_SOURCE,
         "context": {
             "timestamp": timestamp,
@@ -320,3 +318,35 @@ class ContextRules:
         event.update(association)
         event["context"].update(association)
         return [json.loads(json.dumps(event, allow_nan=False))]
+
+
+def restore_context_checkpoints(state, reader, topic, partition_type, timeout=120):
+    """Recover the latest committed context state from a retained topic snapshot."""
+    partitions = reader.partitions_for_topic(topic)
+    if partitions is None:
+        raise RuntimeError(f"Context checkpoint topic unavailable: {topic}")
+    assignments = [partition_type(topic, partition) for partition in sorted(partitions)]
+    if not assignments:
+        return state
+    starts, ends = reader.beginning_offsets(assignments), reader.end_offsets(assignments)
+    reader.assign(assignments)
+    for partition in assignments:
+        reader.seek(partition, starts[partition])
+    latest = None
+    deadline = time.monotonic() + timeout
+    while any(reader.position(partition) < ends[partition] for partition in assignments):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Context checkpoint restoration timed out; input not started")
+        for partition, messages in reader.poll(timeout_ms=1000, max_records=500).items():
+            for message in messages:
+                if message.offset >= ends[partition]:
+                    continue
+                payload = json.loads(message.value.decode())
+                if not isinstance(payload, dict) or payload.get("event_type") != "context_checkpoint" or payload.get("source") != CONTEXT_SOURCE:
+                    continue
+                checkpoint = payload.get("state")
+                if not isinstance(checkpoint, dict):
+                    raise ValueError("Invalid context checkpoint state")
+                if latest is None or checkpoint.get("_revision", 0) > latest.get("_revision", 0):
+                    latest = checkpoint
+    return latest if latest and latest.get("_revision", 0) > state.get("_revision", 0) else state

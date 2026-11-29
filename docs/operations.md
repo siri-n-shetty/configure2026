@@ -1,84 +1,56 @@
-# Operations and restart recovery
+# Received-data-only operations
 
-## Current attention versus history
+The selected dashboard direction is received telematics and context observations.
+It does not translate engine temperature into cargo temperature, infer cargo
+limits, or show generated cold-chain incidents/reports as current evidence.
+Legacy cargo-processing helpers remain in Git for the original exercise, but
+their output is excluded from this view.
 
-Alerts is a current attention queue: one temperature issue per fresh vehicle,
-including recovery. The original transition can be old while fresh measurements
-still confirm an unresolved issue. Cards show the latest temperature and a
-separate last-update time. Original transitions remain in History and audit.
+## Current warnings and history
 
-The 45-second threshold is for measurement freshness, not incident age. Stale
-vehicles remain visible as Unknown with last-observed values. They are not
-deleted, marked healthy, or automatically resolved.
+Fleet attention and Alerts use the same fresh context observations. One current
+attention card aggregates the active warning reasons for each vehicle. Original
+notification age does not remove an issue while newer observations confirm it.
+Missing/stale context is not proof of a fault continuing or resolving.
 
-## Sessions and documents
+The 45-second threshold applies to measurement freshness. Trucks remain visible
+as Unknown with last-observed values; their identities, chart history and audit
+are not deleted. History shows received telemetry and context, including nominal
+and superseded observations. Initial REST responses cannot overwrite a newer SSE
+snapshot, and older/duplicate telemetry is not allowed to rewind current state.
 
-A new authoritative processor session supersedes older open sessions for the
-same vehicle. Older records are retained as Interrupted with a reason; their
-recovery/end time is not invented. Startup reconciles legacy duplicate sessions
-without deleting their original audit records.
+## Restart continuity
 
-Docs includes draft reports for open/interrupted incidents. After confirmed
-recovery, the report with the same ID becomes final. Drafts have no confirmed
-end time. CSV/print exports include report status. These are incident summaries,
-not certified compliance or cryptographically sealed evidence.
+`API_GROUP_ID` defaults to the stable `<team-prefix>api-server` group. Restarting
+the API resumes committed offsets rather than creating a fresh PID-based group
+that skips downtime messages. `API_AUTO_OFFSET_RESET=earliest` applies only when
+the group has no valid saved offset. Keep the API's SQLite database and serve all
+clients from one API instance; independent databases are not synchronised.
 
-## Processor checkpoints: no new Kafka topic or Condense volume
+Context v7 publishes a labelled control checkpoint to the **existing alerts
+topic**, after its context outputs are acknowledged and before input offsets are
+committed. This is internal state, not a sensor reading or warning. The API
+ignores checkpoint control records. On startup the context runner reads a fixed
+retained-topic snapshot and restores its latest revision before consuming input.
 
-Both runners publish a `_checkpoint` inside `cold-chain.telemetry`, using the
-existing topic. It contains the event-time window, local state, pending transition
-and final-evidence outputs. Full incident transport timelines are bounded to 128
-recent transitions; the API merges them with its durable complete timeline.
-Measurements/audit records do not duplicate checkpoint data or entire timelines.
+This avoids requiring a Condense persistent volume or an additional Kafka topic.
+Recovery is bounded by Kafka retention and availability, requires one context
+replica, and does not provide exactly-once delivery or indefinite history. A
+first deployment has no checkpoints yet; in-memory state from before checkpoint
+support cannot be recovered automatically. The JSON file remains a local cache.
 
-Before consuming input, a runner reads a fixed snapshot of the retained output
-topic and restores only the newest checkpoint per vehicle. Pending outputs can
-replay with stable IDs; the backend deduplicates them. Restoration fails closed
-on timeout/network errors rather than starting with partially restored state.
+## Deployment
 
-SQLite is a writable local cache, not a required persistent Condense volume.
-Checkpoint recovery works after cache loss only while a relevant checkpoint is
-retained and Kafka is available. It cannot recover records from before the first
-checkpoint or checkpoints already expired by retention. There is no claim of
-exactly-once delivery, unlimited retention, or protection beyond Kafka's own
-availability/replication guarantees. Use **one processor replica**; distributed
-state/rebalance recovery is not implemented.
+1. Stop the old API, then restart updated `api/main.py` using the same database.
+2. Deploy updated `condense/context_transform.py` as the context application,
+   with its requirements/Dockerfile. Keep one instance; stop obsolete instances.
+3. Retain a writable `CONTEXT_STATE_FILE` cache path. No persistent mount is
+   required for retained Kafka checkpoint recovery.
+4. `ACTIVE_VEHICLE_IDS` is an optional seed, not a cap. IDs are also discovered
+   from the existing temperature topic. A generator must still emit additional
+   vehicles before they can appear.
+5. Refresh the dashboard. Only rows labelled `received_telematics` are shown;
+   a still-running old API serving inferred cargo aliases must be updated first.
 
-The API uses a stable consumer group to resume committed offsets, including
-messages produced during API downtime. Its SQLite history database still needs
-durable hosting/backup for long-term history. One API instance should serve all
-dashboard clients; independent API databases are not synchronised replicas.
-
-## Configuration
-
-| Variable | Default / meaning |
-| --- | --- |
-| `API_GROUP_ID` | `<team-prefix>api-server`; stable across API restarts |
-| `API_AUTO_OFFSET_RESET` | `earliest`; applies only when the group has no valid saved offset |
-| `PROCESSOR_GROUP_ID` | `<team-prefix>condense-processor-v2` |
-| `PROCESSOR_STATE_DB` | Writable local cache file; `/app/state/coldchain_processor.sqlite3` in Condense |
-| `CHECKPOINT_RESTORE_TIMEOUT_SECONDS` | `120`; increase for a large retained topic |
-| `API_STATE_DB` | Backend history database; keep this file between restarts |
-
-All Kafka group names must use the assigned team prefix. Do not start the local
-processor and the deployed processor together.
-
-## Activate this upgrade
-
-1. Stop the old API in its terminal and start the updated `api/main.py`. Its
-   database migration retains records and reconciles older sessions.
-2. Stop the old processor instance before deploying a replacement.
-3. Bundle updated `condense/application_main.py` as `main.py` and updated
-   `condense/coldchain.py` together, with Kafka dependencies. Keep the directory
-   containing `PROCESSOR_STATE_DB` writable. No persistent mount is required.
-4. Verify startup logs show checkpoint restoration before input consumption.
-   A first deployment may restore zero checkpoints; later output creates them.
-5. Refresh the dashboard. Five fresh breaching vehicles should produce five
-   current attention cards, regardless of original transition age.
-6. Check Docs for DRAFT reports; inject controlled safe readings to demonstrate
-   recovery and finalisation. Do not fake a resolution to populate documents.
-7. Stop input for over 45 seconds: trucks must remain as Unknown and the header
-   must stop claiming live telemetry.
-
-The context processor is separate: its discovery/summary cache remains local.
-Its demo index associations are not proof of physical identity or breach cause.
+Context index associations are labelled demo associations, not evidence of
+shared physical identity. They must not be used to confirm cargo-breach causes.

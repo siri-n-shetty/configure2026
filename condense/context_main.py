@@ -17,9 +17,9 @@ from pathlib import Path
 from kafka import KafkaConsumer, KafkaProducer
 
 try:
-    from .context import CONTEXT_SOURCE, ContextRules, DEFAULT_ACTIVE_IDS, SOURCES
+    from .context import CONTEXT_SOURCE, ContextRules, DEFAULT_ACTIVE_IDS, SOURCES, restore_context_checkpoints
 except ImportError:  # standalone application entry point
-    from context import CONTEXT_SOURCE, ContextRules, DEFAULT_ACTIVE_IDS, SOURCES
+    from context import CONTEXT_SOURCE, ContextRules, DEFAULT_ACTIVE_IDS, SOURCES, restore_context_checkpoints
 
 
 REQUIRED_ENV = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_USERNAME", "KAFKA_PASSWORD")
@@ -80,6 +80,15 @@ def main():
 
     rules = ContextRules(active_ids)
     rules.state = load_state(state_file)
+    alerts_topic = f"{prefix}cold-chain.alerts"
+    from kafka import TopicPartition
+    reader = KafkaConsumer(**config, group_id=None, enable_auto_commit=False, auto_offset_reset="earliest")
+    log("restoring retained context checkpoints before consuming input")
+    try:
+        rules.state = restore_context_checkpoints(rules.state, reader, alerts_topic, TopicPartition,
+            timeout=float(os.getenv("CHECKPOINT_RESTORE_TIMEOUT_SECONDS", "120")))
+    finally:
+        reader.close()
     rules.observe_fleet({})  # restore discovered IDs; configured IDs are seeds, not a cap
     fleet_topic = f"{prefix}cold-chain.temperature"
     consumer = KafkaConsumer(
@@ -91,7 +100,6 @@ def main():
         enable_auto_commit=False,
     )
     producer = KafkaProducer(**config)
-    alerts_topic = f"{prefix}cold-chain.alerts"
     running = True
     processed = 0
     try:
@@ -130,6 +138,9 @@ def main():
                                 key=event["vehicle_id"].encode(),
                                 value=json.dumps(event, allow_nan=False).encode(),
                             ).get(timeout=30)
+                        rules.state["_revision"] = rules.state.get("_revision", 0) + 1
+                        checkpoint = {"event_type": "context_checkpoint", "source": CONTEXT_SOURCE, "state": rules.state}
+                        producer.send(alerts_topic, key=b"context-checkpoint", value=json.dumps(checkpoint, allow_nan=False).encode()).get(timeout=30)
                         save_state(state_file, rules.state)
                         consumer.commit()
                     except (ValueError, UnicodeDecodeError, KeyError, TypeError) as exc:

@@ -23,6 +23,71 @@ def timestamp_seconds(value):
     return seconds
 
 
+def event_seconds(value):
+    """Accept the epoch timestamps used by the official telematics stream."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("Missing or invalid event timestamp")
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+        if seconds > 100_000_000_000:  # Unix milliseconds
+            seconds /= 1000
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("Invalid event timestamp")
+        return seconds
+    return timestamp_seconds(value)
+
+
+def _number(value):
+    if isinstance(value, bool) or value is None or value == "":
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def normalize_received_telemetry(raw):
+    """Map only fields present in the official telematics datastream.
+
+    No cargo temperature, setpoint, door state or refrigeration state is
+    invented. `temperature_celsius` is kept only as a chart alias for the
+    received `engineTemp` measurement; the UI labels it as engine temperature.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("Expected JSON object")
+    identity = raw.get("vehicleId", raw.get("vehicle_id"))
+    vehicle_id = "" if identity is None or isinstance(identity, bool) else str(identity).strip()
+    if not vehicle_id:
+        raise ValueError("Missing vehicle ID")
+    seconds = event_seconds(raw.get("timestamp") or raw.get("event_time"))
+    stamp = datetime.fromtimestamp(seconds, timezone.utc).isoformat()
+    location = raw.get("location") or {}
+    if not isinstance(location, dict):
+        location = {}
+    engine_temp = _number(raw.get("engineTemp", raw.get("engine_temp_c")))
+    if engine_temp is None:
+        return None  # nothing received that can be charted as a temperature
+    return {
+        "vehicle_id": vehicle_id,
+        "vehicle_name": vehicle_id,
+        "source": "received_telematics",
+        "timestamp": stamp,
+        "last_updated": stamp,
+        "latitude": _number(location.get("lat", raw.get("latitude"))),
+        "longitude": _number(location.get("lon", raw.get("longitude"))),
+        "speed_kmh": _number(raw.get("speed", raw.get("speed_kmh"))),
+        "engine_temp_c": engine_temp,
+        "temperature_celsius": engine_temp,
+        "rpm": _number(raw.get("rpm")),
+        "fuel_level_pct": _number(raw.get("fuelLevel", raw.get("fuel_level_pct"))),
+        "tire_pressure_psi": raw.get("tirePressure") if isinstance(raw.get("tirePressure"), dict) else None,
+        "ignition": raw.get("ignition") if isinstance(raw.get("ignition"), str) else None,
+        "severity": "normal",
+        "cause": "",
+    }
+
+
 class Store:
     def __init__(self, path):
         self.lock = RLock()
@@ -42,7 +107,6 @@ class Store:
         self.db.commit()
         self._backfill_audit()
         self._restore_vehicle_records()
-        self._reconcile_existing_incidents()
 
     def _backfill_audit(self):
         """Seed the audit trail from state persisted before audit existed."""
@@ -50,9 +114,11 @@ class Store:
             for vid, ts, raw in self.db.execute(
                 "SELECT vehicle_id,ts,payload FROM history"
             ).fetchall():
+                payload = json.loads(raw)
+                kind = "received" if payload.get("source") == "received_telematics" else "telemetry"
                 self.db.execute(
                     "INSERT OR IGNORE INTO audit VALUES (?,?,?,?,?)",
-                    (f"telemetry:{vid}:{int(ts * 1_000_000)}", vid, ts, "telemetry", raw),
+                    (f"{kind}:{vid}:{int(ts * 1_000_000)}", vid, ts, kind, raw),
                 )
             for table, id_key, kind in (
                 ("incidents", "incident_id", "incident"),
@@ -96,6 +162,8 @@ class Store:
                     continue
                 restored.add(vid)
                 sample = self._history_sample(vid, json.loads(raw))
+                if sample.get("source") != "received_telematics":
+                    continue  # never resurrect inferred cargo rows in the received-only view
                 sample.setdefault("last_updated", sample.get("timestamp"))
                 sample.setdefault("severity", "unknown")
                 self.db.execute("INSERT OR IGNORE INTO vehicles VALUES (?,?,?)", (vid, ts, json.dumps(sample)))
@@ -196,12 +264,14 @@ class Store:
 
     def _contexts_for(self, vehicle_id):
         rows = self.db.execute(
-            "SELECT payload FROM context WHERE id LIKE ? ORDER BY ts DESC",
-            (f"{vehicle_id}|%",),
+            "SELECT payload FROM context WHERE substr(id,1,?)=? ORDER BY ts DESC",
+            (len(f"{vehicle_id}|"), f"{vehicle_id}|"),
         )
         contexts = {}
         for (raw,) in rows:
             data = json.loads(raw)
+            if data.get("vehicle_id") != vehicle_id:
+                continue
             contexts[data["context_kind"]] = data["context"]
         return contexts
 
@@ -228,12 +298,66 @@ class Store:
                 contexts = self._contexts_for(vehicle_id)
                 if contexts != vehicle.get("contexts"):
                     vehicle["contexts"] = contexts
-                    # Do not change ts: cargo freshness must come from telemetry.
+                    # Do not change ts: freshness must come from telemetry.
                     self.db.execute(
                         "UPDATE vehicles SET payload=? WHERE id=?",
                         (json.dumps(vehicle), vehicle_id),
                     )
         return [{"type": "context", "data": data}] if fresh else []
+
+    def ingest_received_telemetry(self, data, received_at=None):
+        """Persist a canonical vehicle record built only from received fields."""
+        if data.get("source") != "received_telematics":
+            raise ValueError("Received telemetry source required")
+        received_at = received_at or datetime.now(timezone.utc).isoformat()
+        vid = data.get("vehicle_id")
+        if not vid:
+            raise ValueError("Missing vehicle ID")
+        engine_temp = _number(data.get("engine_temp_c"))
+        if engine_temp is None:
+            raise ValueError("Missing received engine temperature")
+        ts = event_seconds(data["timestamp"])
+        if ts > timestamp_seconds(received_at) + 5:
+            raise ValueError("Future telemetry timestamp")
+        vehicle = {
+            **data,
+            "last_updated": data["timestamp"],
+            "received_at": received_at,
+            "engine_temp_c": engine_temp,
+            "temperature_celsius": engine_temp,  # chart alias only
+            "contexts": self._contexts_for(vid),
+        }
+        # Context rules are derived from received Data Simulator fields. They
+        # are the only source of an attention state; no breach is fabricated.
+        for kind in ("vehicle-health", "driver-behavior", "geofence"):
+            item = vehicle["contexts"].get(kind)
+            if item and item.get("severity") == "warning" and -5 <= timestamp_seconds(received_at) - timestamp_seconds(item["timestamp"]) <= 45:
+                vehicle["severity"] = "warning"
+                vehicle["cause"] = item.get("message") or kind
+                break
+        else:
+            vehicle["severity"] = "normal"
+            vehicle["cause"] = ""
+        events = []
+        with self.lock, self.db:
+            if self._upsert("vehicles", vid, ts, vehicle):
+                reading = {
+                    **vehicle,
+                    "timestamp": data["timestamp"],
+                    "temp": engine_temp,
+                    "ts": ts * 1000,
+                    "source": "received_telematics",
+                }
+                self.db.execute(
+                    "INSERT OR IGNORE INTO history VALUES (?,?,?)",
+                    (vid, ts, json.dumps(reading)),
+                )
+                self._audit(
+                    f"received:{vid}:{int(ts * 1_000_000)}",
+                    vid, ts, "received", reading,
+                )
+                events.append({"type": "telemetry", "data": vehicle})
+        return events
 
     def ingest(self, kind, data, received_at=None):
         """Return canonical SSE events only for newly persisted records."""
@@ -353,6 +477,21 @@ class Store:
             rows = self.db.execute(query if limit is None else query + " LIMIT ?", () if limit is None else (limit,))
             return [json.loads(row[0]) for row in rows]
 
+    def received_vehicles(self, limit=None):
+        """Only live rows built from the received datastream are dashboard-visible."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT payload FROM vehicles ORDER BY ts DESC"
+            ).fetchall()
+        vehicles = []
+        for (raw,) in rows:
+            data = json.loads(raw)
+            if data.get("source") == "received_telematics":
+                vehicles.append(data)
+                if limit and len(vehicles) >= limit:
+                    break
+        return vehicles
+
     def prune_vehicles(self, cutoff_ts):
         """Mark disconnected vehicles unknown; never remove their identity/history."""
         with self.lock, self.db:
@@ -414,14 +553,15 @@ class Store:
                 "SELECT vehicle_id,payload FROM history ORDER BY vehicle_id,ts"
             )
             for vid, payload in rows:
-                history.setdefault(vid, []).append(
-                    self._history_sample(vid, json.loads(payload))
-                )
+                sample = json.loads(payload)
+                if sample.get("source") != "received_telematics":
+                    continue  # legacy processor payloads are not cargo evidence
+                history.setdefault(vid, []).append(self._history_sample(vid, sample))
         if limit:
             history = {vid: readings[-limit:] for vid, readings in history.items()}
         return history
 
-    def audit_trail(self, vehicle_id=None, limit=None):
+    def audit_trail(self, vehicle_id=None, limit=None, received_only=False):
         """Durable, append-only event history, newest first."""
         with self.lock:
             if vehicle_id:
@@ -430,10 +570,11 @@ class Store:
             else:
                 query = "SELECT id,vehicle_id,ts,kind,payload FROM audit ORDER BY ts DESC"
                 params = ()
-            if limit:
-                query += " LIMIT ?"
-                params = (*params, limit)
             rows = self.db.execute(query, params).fetchall()
+        if received_only:
+            rows = [row for row in rows if row[3] in ("received", "context")]
+        if limit:
+            rows = rows[:limit]
         return [
             {
                 "audit_id": row[0],
@@ -456,15 +597,31 @@ class Store:
                 )
         return result
 
+    def context_alerts(self, limit=100):
+        """Alert-shaped context observations derived from received streams."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT payload FROM context ORDER BY ts DESC"
+            ).fetchall()
+        alerts = []
+        for (raw,) in rows:
+            data = json.loads(raw)
+            if data.get("severity") != "warning":
+                continue
+            alerts.append(data)
+            if len(alerts) >= limit:
+                break
+        return alerts
+
     def snapshot(self):
         history = self.temp_history(limit=120)
         return {
-            "vehicles": self.records("vehicles"),
-            "incidents": self.records("incidents"),
-            "alerts": self.records("alerts", 100),
-            "compliance": self.records("compliance"),
+            "vehicles": self.received_vehicles(),
+            "incidents": [],
+            "alerts": self.context_alerts(),
+            "compliance": [],
             "contexts": self.context_state(),
             "temp_history": history,
             "history": history,
-            "audit": self.audit_trail(limit=2000),
+            "audit": self.audit_trail(limit=2000, received_only=True),
         }

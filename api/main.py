@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from api.storage import Store, timestamp_seconds
+from api.storage import Store, normalize_received_telemetry, timestamp_seconds
 from condense.context import CONTEXT_SOURCE
 
 load_dotenv()
@@ -66,7 +66,7 @@ def fresh(value) -> bool:
 def stream_status():
     with runtime_lock:
         result = dict(runtime)
-    values = store.records("vehicles") if store else []
+    values = store.received_vehicles() if store else []
     result["last_event_time"] = max(
         (v.get("last_updated") for v in values), key=safe_seconds, default=None
     )
@@ -229,9 +229,9 @@ def kafka_thread(loop, stopping):
     try:
         consumer = Consumer(config)
         consumer.subscribe(
-            [f"{PREFIX}cold-chain.{suffix}" for suffix in ("telemetry", "alerts", "compliance")]
+            [f"{PREFIX}cold-chain.{suffix}" for suffix in ("temperature", "alerts")]
         )
-        print(f"[api] Subscribed to {PREFIX}cold-chain.{{telemetry,alerts,compliance}}")
+        print(f"[api] Subscribed to {PREFIX}cold-chain.{{temperature,alerts}}")
 
         while not stopping.is_set():
             message = consumer.poll(1.0)
@@ -245,26 +245,33 @@ def kafka_thread(loop, stopping):
                 payload = json.loads(message.value().decode())
                 if not isinstance(payload, dict):
                     raise ValueError("Expected JSON object")
-                if not valid_vehicle_payload(payload):
-                    raise ValueError(f"Rejected stale vehicle ID: {payload.get('vehicle_id')}")
-                payload["vehicle_id"] = str(payload["vehicle_id"]).strip()
 
                 tag = message.topic().rsplit(".", 1)[-1]
-                if tag == "telemetry":
-                    if payload.get("temperature_celsius") is None:
+                if tag == "temperature":
+                    normalized = normalize_received_telemetry(payload)
+                    if normalized is None:
                         consumer.commit(message=message, asynchronous=False)
                         continue
-                    payload = enrich_telemetry(payload)
-
-                received_at = datetime.now(timezone.utc).isoformat()
-                if (
+                    payload = enrich_telemetry(normalized)
+                    if not valid_vehicle_payload(payload):
+                        raise ValueError(f"Rejected stale vehicle ID: {payload.get('vehicle_id')}")
+                    received_at = datetime.now(timezone.utc).isoformat()
+                    events = store.ingest_received_telemetry(payload, received_at)
+                elif (
                     tag == "alerts"
                     and payload.get("source") == CONTEXT_SOURCE
                     and payload.get("context_kind")
                 ):
+                    if not valid_vehicle_payload(payload):
+                        raise ValueError("Missing context vehicle ID")
+                    payload["vehicle_id"] = str(payload["vehicle_id"]).strip()
+                    received_at = datetime.now(timezone.utc).isoformat()
                     events = store.ingest("context", payload, received_at)
                 else:
-                    events = store.ingest(tag, payload, received_at)
+                    # Legacy processor telemetry, temperature alerts and
+                    # compliance documents contain invented cargo values.
+                    consumer.commit(message=message, asynchronous=False)
+                    continue
             except (ValueError, UnicodeDecodeError, KeyError, TypeError) as exc:
                 print(f"[api] Rejected record at offset {message.offset()}: {exc}")
                 consumer.commit(message=message, asynchronous=False)
@@ -322,28 +329,28 @@ def health():
     return {
         "status": "ok" if status["telemetry_live"] else "degraded",
         **status,
-        "vehicles": len(store.records("vehicles")) if store else 0,
+        "vehicles": len(store.received_vehicles()) if store else 0,
     }
 
 
 @app.get("/api/vehicles")
 def get_vehicles():
-    return store.records("vehicles") if store else []
+    return store.received_vehicles() if store else []
 
 
 @app.get("/api/incidents")
 def get_incidents():
-    return store.records("incidents") if store else []
+    return []  # no cargo incidents are inferred from the received streams
 
 
 @app.get("/api/alerts")
 def get_alerts(limit: int = Query(100, ge=1, le=1000)):
-    return store.records("alerts", limit) if store else []
+    return store.context_alerts(limit) if store else []
 
 
 @app.get("/api/compliance")
 def get_compliance(limit: int = Query(100, ge=1, le=1000)):
-    return store.records("compliance", limit) if store else []
+    return []  # no certified compliance evidence is derived from received fields
 
 
 @app.get("/api/context")
@@ -367,7 +374,7 @@ def get_audit(
     limit: int = Query(500, ge=1, le=AUDIT_LIMIT),
 ):
     """Durable event trail for the History tab; separate from live Alerts."""
-    return store.audit_trail(vehicle_id=vehicle_id, limit=limit) if store else []
+    return store.audit_trail(vehicle_id=vehicle_id, limit=limit, received_only=True) if store else []
 
 
 @app.get("/events")

@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import type { Vehicle, TempReading, VehicleContext } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
 import { isFresh } from "../lib/status";
-import { cargoLabel } from "../lib/labels";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
@@ -22,32 +21,15 @@ interface Props {
 }
 
 const SEVERITY_COLOR: Record<string, string> = {
-  normal:           "#22c55e",
-  warning:          "#eab308",
-  predicted_breach: "#f97316",
-  active_breach:    "#ef4444",
-  cold_breach:      "#3b82f6",
-  recovering:      "#2dd4bf",
-  unknown:         "#9ca3af",
+  normal:  "#22c55e",
+  warning: "#eab308",
+  unknown: "#9ca3af",
 };
 
 const SEVERITY_LABEL: Record<string, string> = {
-  normal:           "Within range",
-  warning:          "Temperature rising",
-  predicted_breach: "Breach imminent",
-  active_breach:    "Active breach",
-  cold_breach:      "Excessive cooling",
-  recovering:      "Recovering — confirming safe dwell",
-  unknown:         "Unknown / stale telemetry",
-};
-
-const CAUSE_DISPLAY: Record<string, string> = {
-  refrigeration_failure: "Unconfirmed cooling issue (legacy)",
-  suspected_cooling_issue: "Suspected cooling issue; cause unconfirmed",
-  door_open:             "Door-associated excursion (not proven causal)",
-  normal_operation:      "No issue detected",
-  excessive_cooling:     "Excessive cooling",
-  unknown:               "Under investigation",
+  normal:  "Nominal",
+  warning: "Attention",
+  unknown: "Unknown / stale telemetry",
 };
 
 function metricText(value: unknown): string {
@@ -57,8 +39,20 @@ function metricText(value: unknown): string {
   return String(value);
 }
 
-function shipmentId(vehicleId: string) {
-  return `PH-${vehicleId.slice(-3)}`;
+function receivedShipmentId(contexts: Record<string, VehicleContext>): string | null {
+  const raw = contexts.logistics?.metrics?.shipment_id;
+  return raw == null ? null : String(raw);
+}
+
+function tirePressureText(value: unknown): string {
+  if (!value || typeof value !== "object") return "—";
+  const parts = Object.entries(value)
+    .map(([key, raw]) => {
+      const psi = typeof raw === "number" && Number.isFinite(raw) ? raw.toFixed(0) : null;
+      return psi == null ? null : `${key.replace(/([A-Z])/g, " $1")} ${psi}`;
+    })
+    .filter(Boolean);
+  return parts.length ? parts.join(" · ") : "—";
 }
 
 function telemetryAge(lastUpdated: string | null): string {
@@ -68,22 +62,6 @@ function telemetryAge(lastUpdated: string | null): string {
   if (diff < 2)  return "Just updated";
   if (diff < 60) return `Updated ${diff}s ago`;
   return `Updated ${Math.floor(diff / 60)}m ago`;
-}
-
-function excursionDuration(history: TempReading[], now: number): string | null {
-  if (history.length === 0) return null;
-  const last = history[history.length - 1];
-  if (!["active_breach", "cold_breach", "recovering"].includes(last.severity)) return null;
-  // Walk backwards to find the continuous breach start
-  let startTs = last.ts;
-  for (let i = history.length - 2; i >= 0; i--) {
-    if (["active_breach", "cold_breach", "recovering"].includes(history[i].severity)) startTs = history[i].ts;
-    else break;
-  }
-  const secs  = Math.floor((now - startTs) / 1000);
-  const mins  = Math.floor(secs / 60);
-  const ss    = secs % 60;
-  return `${String(mins).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
 }
 
 function Row({ label, value, valueClass }: { label: string; value: React.ReactNode; valueClass?: string }) {
@@ -110,22 +88,14 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
     return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  const fresh         = isFresh(v.last_updated, now) && v.severity !== "unknown";
-  const severity      = fresh ? v.severity : "unknown";
-  const statusColor   = SEVERITY_COLOR[severity] ?? "#9ca3af";
-  const statusLabel   = SEVERITY_LABEL[severity] ?? severity;
-  const cause         = CAUSE_DISPLAY[v.cause ?? ""] ?? v.cause ?? "—";
-  const allowedMin    = v.min_allowed_celsius ?? (v.setpoint_celsius - 5);
-  const allowedMax    = v.max_allowed_celsius ?? (v.setpoint_celsius + 2);
-  const observedUntil = fresh ? now : Date.parse(v.last_updated ?? "");
-  const breachStart = v.incident?.breach_start;
-  const duration = breachStart && v.incident?.status === "open"
-    ? (() => {
-        const secs = Math.max(0, Math.floor((observedUntil - Date.parse(breachStart)) / 1000));
-        return `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
-      })() : excursionDuration(history, observedUntil);
-  const freshness     = telemetryAge(v.last_updated);
-  const projectionRate = fresh && v.trend_ready && severity !== "recovering" ? v.rate_of_change_per_min : 0;
+  const fresh        = isFresh(v.last_updated, now) && v.severity !== "unknown";
+  const severity     = fresh ? v.severity : "unknown";
+  const statusColor  = SEVERITY_COLOR[severity] ?? "#9ca3af";
+  const statusLabel  = SEVERITY_LABEL[severity] ?? severity;
+  const freshness    = telemetryAge(v.last_updated);
+  const engineTemp   = v.engine_temp_c ?? v.temperature_celsius;
+  const coolantTemp  = contexts["vehicle-health"]?.metrics?.coolant_temp_c;
+  const shipmentId   = receivedShipmentId(contexts);
 
   return (
     <div
@@ -141,9 +111,11 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           <div>
             <div className="flex items-center gap-2.5">
               <span className="text-lg font-bold text-white">{v.vehicle_name}</span>
-              <span className="text-xs font-mono text-gray-500 bg-gray-800 px-2 py-0.5 rounded">
-                Shipment {shipmentId(v.vehicle_id)}
-              </span>
+              {shipmentId && (
+                <span className="text-xs font-mono text-gray-500 bg-gray-800 px-2 py-0.5 rounded">
+                  Shipment {shipmentId}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <span
@@ -152,9 +124,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
               >
                 {statusLabel}
               </span>
-              <span className="text-xs text-gray-500 capitalize">
-                {cargoLabel(v.cargo_type)}
-              </span>
+              <span className="text-xs text-gray-500">Received telematics</span>
             </div>
           </div>
 
@@ -169,56 +139,70 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         {/* ── Stats ───────────────────────────────────────────────────── */}
         <div className="px-5 pt-3 pb-1">
           <Row
-            label={fresh ? "Current temperature" : "Last observed temperature"}
-            value={v.temperature_celsius != null ? `${v.temperature_celsius.toFixed(1)}°C` : "—"}
+            label={fresh ? "Engine temperature" : "Last observed engine temperature"}
+            value={engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
             valueClass={
-              severity === "active_breach"    ? "text-red-400 text-lg font-mono" :
-              severity === "predicted_breach" ? "text-orange-400 text-lg font-mono" :
-              severity === "warning"          ? "text-yellow-400 text-lg font-mono" :
-              severity === "cold_breach"      ? "text-blue-400 text-lg font-mono" :
-              severity === "recovering"       ? "text-teal-400 text-lg font-mono" :
-              severity === "unknown"          ? "text-gray-400 text-lg font-mono" :
-              "text-green-400 text-lg font-mono"
+              severity === "warning"
+                ? "text-yellow-400 text-lg font-mono"
+                : severity === "unknown"
+                  ? "text-gray-400 text-lg font-mono"
+                  : "text-green-400 text-lg font-mono"
             }
           />
           <Row
-            label="Allowed range"
-            value={`${allowedMin}°C  to  ${allowedMax}°C`}
+            label="Coolant temperature"
+            value={typeof coolantTemp === "number" ? `${coolantTemp.toFixed(1)}°C` : "—"}
             valueClass="text-gray-300 font-mono"
           />
-          {duration ? (
-            <Row
-              label={fresh ? "Incident observation duration" : "Duration at last observation"}
-              value={duration}
-              valueClass="text-red-400 font-mono tabular-nums"
-            />
-          ) : null}
           <Row
-            label="Suspected cause"
-            value={cause}
-            valueClass={
-              v.cause === "normal_operation" ? "text-gray-400" : "text-orange-300"
-            }
+            label="Speed"
+            value={v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
+            valueClass="text-gray-300 font-mono"
           />
-          {projectionRate > 0.1 && (
-            <Row
-              label="Rate of rise"
-              value={`${v.rate_of_change_per_min.toFixed(2)} °C / min`}
-              valueClass="text-orange-400 font-mono"
-            />
-          )}
+          <Row
+            label="Fuel"
+            value={v.fuel_level_pct != null ? `${v.fuel_level_pct.toFixed(0)}%` : "—"}
+            valueClass="text-gray-300 font-mono"
+          />
+          <Row
+            label="Ignition"
+            value={v.ignition ?? "—"}
+            valueClass="text-gray-300 capitalize"
+          />
+          <Row
+            label="Engine RPM"
+            value={typeof v.rpm === "number" ? v.rpm.toFixed(0) : "—"}
+            valueClass="text-gray-300 font-mono"
+          />
+          <Row
+            label="Tire pressure"
+            value={tirePressureText(v.tire_pressure_psi)}
+            valueClass="text-gray-300 text-xs"
+          />
+          <Row
+            label="Observed GPS"
+            value={
+              v.latitude != null && v.longitude != null
+                ? `${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}`
+                : "—"
+            }
+            valueClass="text-gray-300 font-mono text-xs"
+          />
+          <Row
+            label="Attention reason"
+            value={v.cause || "No received rule crossed"}
+            valueClass={severity === "warning" ? "text-yellow-300" : "text-gray-400"}
+          />
           <Row
             label="Telemetry freshness"
             value={freshness}
             valueClass="text-gray-400"
           />
-          {(v.door_state === "open" || v.door_state === "closed") && (
-            <Row label="Door observation" value={v.door_state} valueClass="text-gray-300" />
-          )}
-          {v.refrigeration_state && v.refrigeration_state !== "unknown" && (
-            <Row label="Refrigeration observation" value={v.refrigeration_state} valueClass="text-gray-300" />
-          )}
-          <Row label="Temperature source" value={v.temperature_source?.replace(/_/g, " ") ?? "Unverified"} valueClass="text-blue-300" />
+          <Row
+            label="Source"
+            value={v.source === "received_telematics" ? "received telematics" : "unknown"}
+            valueClass="text-blue-300"
+          />
         </div>
 
         {/* ── Context streams from the Condense Data Simulator ─────────── */}
@@ -321,34 +305,22 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         {/* ── Chart ───────────────────────────────────────────────────── */}
         <div className="px-4 pb-4">
           <div className="flex items-center justify-between mb-2 mt-3">
-            <span className="text-xs font-semibold text-gray-400">Temperature history</span>
+            <span className="text-xs font-semibold text-gray-400">Engine temperature history</span>
             <div className="flex items-center gap-3 text-xs text-gray-600">
               <span className="flex items-center gap-1">
-                <span className="inline-block w-4 h-0.5 bg-blue-400" /> Actual
-              </span>
-              {projectionRate > 0.1 && (
-                <span className="flex items-center gap-1">
-                  <span className="inline-block w-4 h-0.5 bg-orange-400 opacity-70 border-dashed" style={{borderTop: "2px dashed #f97316", height: 0}} /> Projected
-                </span>
-              )}
-              <span className="flex items-center gap-1">
-                <span className="inline-block w-3 h-3 rounded-sm bg-green-500 opacity-20" /> Safe zone
+                <span className="inline-block w-4 h-0.5 bg-blue-400" /> Received
               </span>
             </div>
           </div>
 
-          <TemperatureChart
-            history={history}
-            setpoint={v.setpoint_celsius}
-            minAllowed={allowedMin}
-            maxAllowed={allowedMax}
-            currentRate={projectionRate}
-          />
+          <TemperatureChart history={history} />
 
           <p className="text-xs text-gray-600 mt-1 text-center">
             {history.length} readings · {history.length > 1 ? ((history[history.length - 1].ts - history[0].ts) / 60_000).toFixed(1) : "0"} min observed
           </p>
-          {projectionRate > 0.1 && <p className="text-xs text-orange-300 text-center mt-2">Projection assumes the current trend continues; not a failure diagnosis.</p>}
+          <p className="text-[10px] text-gray-600 text-center mt-1">
+            Received engine temperature only. No cargo setpoint or allowed range is inferred.
+          </p>
         </div>
       </div>
     </div>

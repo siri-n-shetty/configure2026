@@ -1,8 +1,8 @@
 # ColdChain Intelligence
 
-**Configure 2026 Hackathon** — Real-time cold-chain monitoring powered by Condense.
+**Configure 2026 Hackathon** — Live fleet telemetry and context monitoring with Condense.
 
-Provides event-time temperature-excursion early warnings, unconfirmed suspected causes, and durable incident evidence through a Condense-hosted Kafka application. Demo temperature profiles are synthetic, not validated pharmaceutical limits. Evidence is not certified compliance or tamper-evident storage.
+The dashboard publishes only fields received from Condense Kafka topics: engine temperature, speed, RPM, fuel, ignition, tyre pressure and GPS from the official telematics stream, plus health, driver-safety, shipment and observed-zone context from the Data Simulators. It does **not** infer cargo temperature, setpoints, allowed ranges, door state, refrigeration state, routes, stops or depots.
 
 ## Contributors
 
@@ -24,77 +24,61 @@ Both contributors authored commits on the default branch. GitHub also lists them
 ## Architecture
 
 ```
-Vehicles (simulated telematics + Condense Data Simulators)
-  │  temperature / door / GPS events
-  │  vehicle health · driver behaviour · logistics · observed location
+Official telematics + Condense Data Simulators
+  │  temperature: vehicleId, timestamp, engineTemp, speed, rpm,
+  │               fuelLevel, tirePressure, ignition, location.lat/lon
+  │  context raw: vehicle-health · driver-behavior · logistics · geofence
   ▼
-Kafka input topics
-  git-configure_cold-chain.temperature
-  git-configure_cold-chain.doors
-  git-configure_cold-chain.gps
-  git-configure_cold-chain.vehicle-health-raw
-  git-configure_cold-chain.driver-behavior-raw
-  git-configure_cold-chain.logistics-raw
-  git-configure_cold-chain.geofence-raw
+Kafka input topics (team prefix git-configure_)
+  cold-chain.temperature
+  cold-chain.vehicle-health-raw
+  cold-chain.driver-behavior-raw
+  cold-chain.logistics-raw
+  cold-chain.geofence-raw
   │
-  ├──────────────────────────────┐
-  ▼                              ▼
-╔══════════════════════════════╗  ╔══════════════════════════════╗
-║ ColdChain Processor v6       ║  ║ ColdChain Context v7         ║
-║ Event-time temperature trend ║  ║ Correlated context streams   ║
-║ Incident + recovery state    ║  ║ Health / safety / shipment   ║
-║ Durable state + routing      ║  ║ Observed-grid transitions    ║
-╚══════════════════════════════╝  ╚══════════════════════════════╝
-  │                              │
-  ▼                              ▼
-Kafka output topics
-  git-configure_cold-chain.telemetry   ← enriched stream (v6)
-  git-configure_cold-chain.alerts      ← incident transitions + tagged v7 context
-  git-configure_cold-chain.compliance  ← resolved-excursion evidence
-  │
+  ├─────────────────────────────┐
+  ▼                             ▼
+FastAPI received-telemetry    Condense Context v7
+normalizer                    (separate transform; one replica)
+  │                             │
+  │                             └─► cold-chain.alerts
+  │                                 (source=coldchain-context-v7)
+  ◄──────────────────────────────────┘
   ▼
-FastAPI (SSE + REST, SQLite state)  →  Next.js dashboard
+SQLite audit state → SSE + REST → Next.js dashboard
 ```
 
-The team Kafka account is capped at 10 exposed topics, so v7 publishes its
-normalized context into the existing `alerts` topic with a
-`source=coldchain-context-v7` tag. It never overwrites v6 output or v6 code.
+`ColdChain Processor v6` remains deployed unchanged for the original temperature exercise, but its generated cargo values are **not** consumed by this dashboard. The API reads the raw `temperature` topic and only context-tagged records from `alerts`. Legacy v6 telemetry, incident and compliance outputs are ignored. The team Kafka account is capped at 10 exposed topics, so v7 publishes normalized context into the existing `alerts` topic with a `source=coldchain-context-v7` tag.
 
 ---
 
-## Demo scenarios
+## What the demo shows
 
-Vehicle identities and internal waypoints are generated at startup — nothing is baked into the source. The dedicated simulator injects these events against the generated fleet (IDs shown are the default 5-vehicle run):
+The current generator emits five vehicles, but the application has no fixed fleet-count ceiling. Context processing discovers incoming IDs from temperature telemetry; configured IDs are seeds. Matching reported IDs take precedence, while unrelated assets use a labelled demo index association. The source asset ID stays visible, and no shared physical identity is claimed. A generator must emit additional vehicles before they can appear.
 
-| Time | Vehicle | Event |
-|---|---|---|
-| t+120s | 3rd generated vehicle | Cooling failure — temperature rises 0.4°C/min |
-| t+300s | 5th generated vehicle | Door left open at an internal waypoint |
-| t+360s | 5th generated vehicle | Door closes — temperature starts recovering |
-| t+600s | 3rd generated vehicle | Unit repaired — recovering to setpoint |
-
-Warnings and projections depend on actual event-time coverage and the configured horizon; do not hard-code a six-minute lead-time claim. Evidence is generated only after a confirmed safe recovery dwell. Telematics demo inputs have different, uncontrolled trajectories.
-
-Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.env` to change the generated network. A new simulator run publishes a new `run_id`, so stale GPS trails are discarded instead of drawing jumps between old and new coordinates.
+- **Live telemetry** — engine temperature is the received `engineTemp` field. It is never presented as a cargo sensor. Speed, RPM, fuel, ignition, tyre pressures and observed GPS are displayed only when they are received.
+- **Warnings** — vehicle-health, driver-behaviour and geofence context raise a yellow attention state only when a published rule threshold is crossed. Logistics is informational and always green. `live` describes freshness, not safety certification.
+- **Events** — Alerts is a live-only operations feed of fresh warning observations. Recovery, nominal, stale and superseded observations remain in History. No cargo breach, incident or compliance evidence is inferred from received fields.
+- **History** — a durable SQLite audit trail of received telemetry and context events. Stale trucks remain Unknown rather than being removed; audit and chart history survive refresh and restart.
 
 ### Dashboard views
 
-- **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers (bounded to 200). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
-- **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle panel. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
-- **Sidebar** — Fleet, Alerts, Incidents, History and Docs share a fixed-width scroll area. Alerts is a current attention queue: old transitions do not expire while fresh measurements confirm an unresolved issue, including recovery. Every fleet row has a **History →** shortcut. History preserves measurements, transitions, context and reports in SQLite. Superseded sessions remain under Interrupted rather than being falsely resolved. Docs shows explicitly labelled draft/final reports, with CSV and print export.
-- **Selected vehicle** — the compact panel shows current temperature, setpoint, deviation, rate, speed and severity, with a **Details & chart →** action. The detail panel adds event-time temperature history, allowed-range shading, door intervals, suspected cause, incident duration and telemetry freshness. It also shows the latest v7 health, driver-safety, observed-zone and shipment context, with the original simulator asset id, its mapped fleet slot, and an explicit note that the join is for the demo only.
-- **GPS trails** — only selected vehicles' observed breadcrumbs are drawn, with implausible jumps broken. These are not planned road routes. No stops or destinations are invented. Stale vehicles remain as Unknown with last-observed coordinates; they are not presented as fresh positions. Derived trails are cleared on API restart, while measurement and incident history remain.
+- **3D Globe view** — satellite imagery from ArcGIS World Imagery with count-based clusters at global zoom and individual markers after zooming in. The camera starts with a global view and does not fly anywhere automatically. No Cesium ion token is required.
+- **2D view** — Leaflet map sharing the same fleet selection, feed and camera transition. Clicking a fleet row or alert selects the vehicle and re-centres the active map.
+- **Sidebar** — Fleet, Alerts, Incidents, History and Docs share a fixed-width scroll area. History has an **All vehicles** option and a **Centre →** action; the picker itself does not move the map.
+- **Selected vehicle** — compact panel with received engine temperature, coolant temperature from context, speed, fuel and ignition. **Details & chart** adds RPM, tyre pressures, observed GPS, source provenance, context cards and the engine-temperature chart. No setpoint or allowed-range shading is drawn.
+- **GPS trails** — only the selected vehicle's observed breadcrumb trail is drawn. Large jumps, invalid coordinates, long gaps and stale vehicles break or discard the trail. No planned route, stop, depot or destination is published.
 
 ### Reading the metrics
 
 | Metric | Meaning |
 |---|---|
-| Allowed range | Configured demo bounds. Cold excursions below the lower bound and hot excursions above the upper bound are tracked separately. |
-| Deviation | Current temperature relative to setpoint. A positive deviation is above target; a negative deviation is below target. |
-| Rate of change | Event-time least-squares trend in °C/min. Projections are shown only when trend coverage and freshness are sufficient. |
-| Suspected cause | Unconfirmed explanation based on observed door/temperature behaviour. It is not a proven failure diagnosis. |
-| Incidents tab | Generated after an actual excursion resolves; records observed min/max and timestamps. It is not certified compliance evidence. |
-| History tab | Durable, per-vehicle audit trail built from API telemetry, alerts, incidents, simulator context and evidence. It survives refresh, restart and stale-vehicle cleanup; the picker also has an All vehicles option. |
+| Engine temperature | The received `engineTemp` field from the official telematics topic; not a cargo measurement. |
+| Attention reason | The received context rule that crossed a threshold, or “No received rule crossed”. Nominal is not a safety guarantee. |
+| Context streams | Latest health, driver-safety, shipment count/priority and observed GPS-cell observations from the Condense Data Simulators. |
+| Alerts | Fresh current warnings only. Nominal, stale and superseded records stay in History. |
+| History | Durable received telemetry and context events with an All-vehicles selector. |
+| Incidents / Docs | No cargo incidents or compliance evidence are generated from the received streams. |
 
 ---
 
@@ -102,12 +86,12 @@ Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.e
 
 ```
 configure-2026/
-├── simulator/      Python — publishes vehicle telemetry to Kafka
-├── processor/      Python — local fallback using the shared v2 engine
-├── api/            FastAPI — consumes Condense output, serves SSE + REST, persists state
-├── dashboard/      Next.js — 3D globe + 2D map, alert feed, per-vehicle history, chart panel
-├── condense/       Shared rules, application runner, deployment guide and conceptual pipeline YAML
-├── tests/          Processor rule tests
+├── simulator/      Python — publishes official telematics to Kafka
+├── processor/      Python — local fallback for the original v6 rules (not run with Condense)
+├── api/            FastAPI — normalizes received telemetry, serves SSE + REST, persists SQLite
+├── dashboard/      Next.js — 3D globe, 2D map, live feed, detail panel, audit history
+├── condense/       Rules, v7 context transform, application runner and deployment guides
+├── tests/          Python API/context/rule tests
 └── README.md
 ```
 
@@ -119,15 +103,14 @@ configure-2026/
 
 - Python 3.11+
 - Node.js 20+
-- Kafka access (credentials provided by Condense workspace)
+- Kafka access (credentials provided by the Condense workspace)
 
 ### 1. Copy and fill in credentials
 
 ```bash
 cp simulator/.env.example simulator/.env
 cp dashboard/.env.local.example dashboard/.env.local
-# Create processor/.env and api/.env with the same Kafka variables
-# as simulator/.env; set PORT=8000 in api/.env if needed.
+# Create api/.env with the same Kafka variables as simulator/.env.
 # Edit local files and set KAFKA_PASSWORD; never commit secret values.
 ```
 
@@ -135,8 +118,7 @@ cp dashboard/.env.local.example dashboard/.env.local
 
 ```bash
 cd simulator  && pip install -r requirements.txt
-cd ../processor && pip install -r requirements.txt
-cd ../api       && pip install -r requirements.txt
+cd ../api     && pip install -r requirements.txt
 ```
 
 ### 3. Install dashboard dependencies
@@ -147,21 +129,17 @@ cd dashboard && npm install
 
 ### 4. Configure Condense
 
-Follow `condense/setup.md` for the temperature processor. The deployable Kafka application is `condense/application_main.py` **plus `condense/coldchain.py`** and `condense/requirements.txt`. The YAML is a conceptual design, not an importable deployment or a description of the current runtime.
+Deploy **ColdChain Context v7** from `condense/context_transform.py`, `condense/requirements.txt` and `condense/Dockerfile` with one replica. It consumes the four raw context topics and publishes tagged warnings/summaries to `cold-chain.alerts`. See `condense/context_setup.md`.
 
-The deployed custom transform for the dashboard demo is `coldchain-processor` (`ColdChain Processor v6`, version `v6`, one replica). Published versions are immutable; deploy a new version instead of overwriting an existing one.
+`ColdChain Processor v6` stays deployed unchanged for the original exercise; do not run the local fallback processor alongside it. Published Condense versions are immutable, so deploy a new version rather than overwriting v6.
 
-The context streams use a second, independent transform: `ColdChain Context v7`, built from the self-contained `condense/context_transform.py`, `condense/requirements.txt` and root-level `condense/Dockerfile`. See `condense/context_setup.md`. It consumes the four raw simulator topics and publishes tagged context into the existing `alerts` topic; it does not change v6.
-
-### 5. Start services (four terminals)
+### 5. Start services
 
 ```bash
-# Terminal 1 — simulator
+# Terminal 1 — official telematics simulator
 cd simulator && python main.py
 
-# Terminal 2 — Condense pipeline (runs in Condense workspace, not locally)
-#   OR for local development fallback:
-cd processor && python main.py
+# Terminal 2 — Condense Context v7 (runs in Condense workspace, not locally)
 
 # Terminal 3 — API server
 cd api && python main.py
@@ -173,6 +151,8 @@ cd dashboard && npm run dev
 Dashboard: http://localhost:3000  
 API health: http://localhost:8000/health
 
+Use **one API replica and one context-transform replica**. Keep the SQLite state files; do not delete them to “fix” a demo issue.
+
 ---
 
 ## Configuration variables
@@ -182,15 +162,14 @@ API health: http://localhost:8000/health
 | `KAFKA_BOOTSTRAP_SERVERS` | `20.219.168.118:9093` | Condense Kafka broker |
 | `KAFKA_SECURITY_PROTOCOL` | `SASL_PLAINTEXT` | Protocol from organisers |
 | `KAFKA_USERNAME` | `git-configure` | SCRAM username |
-| `KAFKA_PASSWORD` | — | SCRAM password (required) |
+| `KAFKA_PASSWORD` | — | SCRAM password (required; secret field only) |
 | `TEAM_PREFIX` | `git-configure_` | Topic prefix |
 | `FLEET_SIZE` | `5` | Number of generated demo vehicles |
-| `STOPS_PER_VEHICLE` | `4` | Internal waypoints per vehicle (not published as stops) |
+| `STOPS_PER_VEHICLE` | `4` | Internal waypoints for movement only (not published as stops) |
 | `SIM_SEED` | — | Optional deterministic simulator seed |
-| `PROCESSOR_STATE_DB` | `/app/state/coldchain_processor.sqlite3` in Condense | Writable local cache, restored from retained Kafka checkpoints |
+| `ACTIVE_VEHICLE_IDS` | `20101090,…,20101094` | Fleet slots used for the context index mapping |
 | `CONTEXT_GROUP_ID` | `git-configure_condense-context-v7` | v7 consumer group (do not reuse v6) |
-| `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` | Local v7 summary cache; not guaranteed across container replacement |
-| `ACTIVE_VEHICLE_IDS` | `20101090,…,20101094` | Fleet ids used for synthetic stream correlation |
+| `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` | Local summary/discovery cache, recoverable from retained Kafka checkpoints |
 | `API_STATE_DB` | `api/coldchain_api.sqlite3` | API durable state |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | API URL for dashboard |
 
@@ -198,79 +177,47 @@ API health: http://localhost:8000/health
 
 ## Kafka topics
 
-| Topic | Producer | Consumer | Retention |
+| Topic | Producer | Consumer | Notes |
 |---|---|---|---|
-| `git-configure_cold-chain.temperature` | Simulator | Condense | 1h |
-| `git-configure_cold-chain.doors` | Simulator | Condense | 1h |
-| `git-configure_cold-chain.gps` | Simulator | Condense | 1h |
-| `git-configure_cold-chain.vehicle-health-raw` | Condense Data Simulator | Context v7 | 30m |
-| `git-configure_cold-chain.driver-behavior-raw` | Condense Data Simulator | Context v7 | 30m |
-| `git-configure_cold-chain.logistics-raw` | Condense Data Simulator | Context v7 | 30m |
-| `git-configure_cold-chain.geofence-raw` | Condense Data Simulator | Context v7 | 30m |
-| `git-configure_cold-chain.telemetry` | Condense | API server | 6h |
-| `git-configure_cold-chain.alerts` | Condense v6 + Context v7 | API server | 24h |
-| `git-configure_cold-chain.compliance` | Condense | API server | 7d |
+| `cold-chain.temperature` | Official telematics simulator | API | Canonical received vehicle fields |
+| `cold-chain.vehicle-health-raw` | Condense Data Simulator | Context v7 | Engine/coolant/battery/DTC metrics |
+| `cold-chain.driver-behavior-raw` | Condense Data Simulator | Context v7 | Speed/acceleration/seatbelt/monitoring |
+| `cold-chain.logistics-raw` | Condense Data Simulator | Context v7 | Shipment count/priority only |
+| `cold-chain.geofence-raw` | Condense Data Simulator | Context v7 | Observed GPS grid transitions |
+| `cold-chain.alerts` | Context v7 | API | Only `source=coldchain-context-v7` records are used |
+| `cold-chain.telemetry`, `cold-chain.compliance` | Processor v6 | — | Generated cargo values intentionally ignored by the dashboard |
 
 ---
 
-## Tech stack
+## Data provenance rules
 
-| Layer | Technology |
-|---|---|
-| Data simulation | Python 3.11 + confluent-kafka |
-| Stream processing | Condense (+ Python fallback) |
-| API | FastAPI + Server-Sent Events + SQLite |
-| Dashboard | Next.js 14 + TypeScript + Tailwind |
-| Map | CesiumJS 1.147 (3D Globe view) + Leaflet (2D view) |
-| Charts | Recharts |
-| Auth | SASL/SCRAM-SHA-512 |
+- The API normalizes only fields present in the official telematics record. A missing field stays absent or `—`; it is never derived from another metric.
+- `temperature_celsius` is retained internally as a chart alias for received `engineTemp`; the UI always labels it **engine temperature**.
+- No cargo type, setpoint, allowed range, deviation, rate-to-breach, door state or refrigeration state is invented.
+- Planned route geometry, stops, depots and destinations are not published. Map trails are derived only from received GPS points.
+- Stable audit IDs and SQLite persistence make History durable across refresh and restart; live Alerts deliberately does not replay resolved events.
+- The API clears planned geometry, marks legacy records as unverified, and filters legacy cargo rows out of all UI-facing endpoints.
 
 ---
 
-## Limitations and next steps
+## Checks
 
-See [Operations and restart recovery](docs/operations.md) for current attention
-queues, interrupted sessions, draft/final reports and retention-bound Kafka
-checkpoint recovery. SQLite in the Condense container is now a local cache;
-long-term API history still needs durable hosting/backup.
-
-- The dedicated simulator generates internal waypoints for movement, but the dashboard never draws planned routes or destination markers. Telematics input retains its original GPS; neither source publishes depot/stop schedules. Real deployments need licensed cargo-temperature sensors rather than engine-temperature mapping.
-- Vehicle identities and history survive stale-vehicle handling. After 45 seconds without a measurement, a truck becomes Unknown rather than disappearing. Alert age never clears a still-observed unresolved issue.
-- Compliance documents are written to Kafka; a production system would archive them to object storage and generate signed PDFs.
-- The YAML is conceptual. Deploy the Python application with its shared module and a writable cache path. Retained Kafka checkpoints support container-replacement recovery without a Condense persistent volume.
-- Weather API enrichment (ambient temperature) is not yet wired — would improve root-cause accuracy for summer/winter scenarios.
-
-## Event-time rules and durable incidents (v2)
-
-- Both runners use `condense/coldchain.py`: a real 60-second event-time window, least-squares temperature trend, at least 30 seconds of sample coverage, and no gaps exceeding 20 seconds.
-- Upper-limit predictions require a positive trend and estimated crossing within 10 minutes. Stale observations (over 45 seconds old) never support predictions. Duplicate and late measurements do not rewind keyed state.
-- An actual hot/cold excursion stays open through `recovering` until 30 seconds of contiguous, fresh readings remain within hysteresis margins. Mixed excursions preserve both minimum and maximum temperature and their original excursion type.
-- Telematics `engineTemp - 100` is explicitly labelled `synthetic_engine_temp_mapping`. Absent door and refrigeration observations remain unknown. Original GPS is retained; there is no implicit UK coordinate rewrite. Depots/stops are not inferred.
-- Stable incident IDs and transitions come from the processor. Transport/checkpoints carry the last 128 transitions plus a total count; the API merges and retains the complete timeline alongside measurement history and audit. Draft reports update during an incident and finalise only after confirmed recovery.
-- The API clears planned route/stops and publishes only the recent observed GPS trail plus `route_source=gps_trail`. It exposes `/api/history` for chart samples and `/api/audit` for the durable audit trail.
-- SQLite files are ignored by Git. Use **one processor replica and one API replica**. The processor cache is recoverable from retained Kafka checkpoints; API history still needs durable disk/backup. Kafka retention and availability bound recovery, and SQLite is not distributed state. `API_GROUP_ID` defaults to the stable `<team-prefix>api-server` group to resume saved offsets across restarts.
-- Processor state and pending outputs are committed together. Outputs are delivered before Kafka offsets are committed; interrupted deliveries can replay stable IDs, which the API deduplicates. Do not run the local processor and the Condense application together.
-- The dashboard distinguishes its SSE connection from fresh telemetry. A vehicle without a measurement for 45 seconds is unknown/stale; stale vehicles, recovering vehicles, and cold excursions can never produce “All normal”.
-- On upgrade, stop old processors, redeploy the application with the shared module, restart the API, and refresh the dashboard. Historical Kafka records without v2 provenance have unverified causes/trends and are not used to reconstruct authoritative incidents. Existing SQLite history, incidents, alerts, context and evidence are backfilled into the audit table on API startup; in-memory state that was never persisted cannot be recovered automatically.
-
-## Context processor v7
-
-- `condense/context_transform.py` is a second, independent Condense transform, packaged with `condense/requirements.txt` and `condense/Dockerfile`. It consumes the four Data Simulator raw topics and publishes tagged context into the existing `alerts` topic because the team account is limited to 10 topics.
-- Context events carry `source=coldchain-context-v7`, `context_kind`, `source_asset_id` and an index-mapped asset label. The API persists them separately and joins them to a vehicle by trailing-number slot without changing its cargo-telemetry freshness.
-- Vehicle health and driver behaviour emit warnings on conservative thresholds plus rate-limited nominal summaries. Logistics drops planned route, stop sequence and delivery window. The geofence simulator emits observed GPS, so v7 derives coarse observed grid transitions instead of inventing named zones.
-- `ColdChain Processor v6` remains unchanged; do not run the local context runner and a deployed v7 transform at the same time.
-
-### Checks
+See [Received-data-only operations](docs/operations.md) for current warning
+semantics, stable API groups, retained stale records and context checkpoint
+recovery. No additional Kafka topic or Condense persistent volume is required;
+Kafka retention/availability still bounds recovery. Long-term API audit history
+requires durable hosting/backup of its SQLite database.
 
 From the repository root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+python -m pytest tests -q
 ```
 
 From `dashboard/`:
 
 ```powershell
 npm test
-npx tsc --noEmit --incremental false
+npx tsc --noEmit
+npm run build
 ```

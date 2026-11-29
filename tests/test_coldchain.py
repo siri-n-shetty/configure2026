@@ -12,8 +12,9 @@ from condense.context import (
     DEFAULT_ACTIVE_IDS,
     ContextRules,
     map_vehicle_id,
+    restore_context_checkpoints,
 )
-from api.storage import Store
+from api.storage import Store, normalize_received_telemetry
 
 BASE = 1_800_000_000
 TEST_ACTIVE_IDS = ("20101090", "20101091", "20101092", "20101093", "20101094")
@@ -25,6 +26,18 @@ def reading(offset, temp=-20, **extra):
         "timestamp": iso(BASE + offset), "temperature_celsius": temp,
         "setpoint_celsius": -20, **extra,
     }
+
+
+def received(offset, engine_temp=90, vehicle_id="TEST-7", **extra):
+    raw = {
+        "vehicleId": vehicle_id,
+        "timestamp": BASE + offset,
+        "location": {"lat": 12.5, "lon": 77.5},
+        "speed": 60,
+        "engineTemp": engine_temp,
+        **extra,
+    }
+    return normalize_received_telemetry(raw)
 
 
 class EngineTests(unittest.TestCase):
@@ -72,16 +85,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(later["telemetry"]["severity"], "recovering")
         self.assertIsNone(later["evidence"])
 
-    def test_telematics_mapping_is_labelled_and_missing_sensors_unknown(self):
-        msg = normalize({"vehicleId": "7", "engineTemp": 80, "timestamp": BASE,
-                         "location": {"lat": 0, "lon": 0}, "speed": 12})
-        self.assertEqual(msg["temperature_celsius"], -20)
-        self.assertTrue(msg["simulated"])
-        self.assertEqual(msg["temperature_source"], "synthetic_engine_temp_mapping")
-        self.assertEqual(msg["door_state"], "unknown")
-        self.assertIsNone(msg["door_open"])
-        self.assertEqual(msg["refrigeration_state"], "unknown")
-        self.assertEqual((msg["latitude"], msg["longitude"]), (0, 0))
+    def test_telematics_without_cargo_temperature_is_rejected(self):
+        with self.assertRaises(ValueError):
+            normalize({"vehicleId": "7", "engineTemp": 80, "timestamp": BASE,
+                       "location": {"lat": 0, "lon": 0}, "speed": 12})
 
     def test_bad_timestamp_missing_temperature_and_nan_are_rejected(self):
         for overrides in ({"timestamp": "bad"}, {"timestamp": "2026-01-01T12:00:00"},
@@ -182,25 +189,42 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(engine.pending(), [])
         engine.close()
 
-    def test_api_restart_preserves_incidents_history_and_latest_timestamp(self):
-        engine = Engine(":memory:")
+    def test_api_restart_preserves_received_history_and_latest_timestamp(self):
         store = Store(self.api_path)
-        first = engine.process(reading(0, -15), now=BASE)
-        second = engine.process(reading(5, -10), now=BASE + 5)
-        for output in (first, second):
-            store.ingest("telemetry", output["telemetry"], iso(BASE + 5))
+        first = received(0, 90)
+        second = received(5, 95)
+        for sample in (first, second):
+            store.ingest_received_telemetry(sample, iso(BASE + 5))
         store.close()
         store = Store(self.api_path)
         snap = store.snapshot()
-        self.assertEqual(len(snap["incidents"]), 1)
-        self.assertEqual(snap["incidents"][0]["max_temperature"], -10)
+        self.assertEqual(snap["incidents"], [])
         self.assertEqual(snap["vehicles"][0]["last_updated"], iso(BASE + 5))
+        self.assertEqual(snap["vehicles"][0]["engine_temp_c"], 95)
         self.assertEqual(len(snap["temp_history"]["TEST-7"]), 2)
-        self.assertEqual(store.ingest("telemetry", first["telemetry"], iso(BASE + 5)), [])
-        self.assertEqual(store.ingest("telemetry", second["telemetry"], iso(BASE + 5)), [])
+        self.assertEqual(store.ingest_received_telemetry(first, iso(BASE + 5)), [])
+        self.assertEqual(store.ingest_received_telemetry(second, iso(BASE + 5)), [])
         self.assertEqual(store.snapshot(), snap)
         store.close()
-        engine.close()
+
+    def test_legacy_cargo_payloads_are_not_dashboard_visible(self):
+        store = Store(self.api_path)
+        store.ingest("telemetry", reading(0, vehicle_id="LEGACY"), iso(BASE))
+        store.ingest_received_telemetry(received(1, vehicle_id="TEST-7"), iso(BASE + 1))
+        self.assertEqual(len(store.records("vehicles")), 2)
+        vehicles = store.received_vehicles()
+        self.assertEqual([v["vehicle_id"] for v in vehicles], ["TEST-7"])
+        self.assertEqual(vehicles[0]["source"], "received_telematics")
+        self.assertNotIn("cargo_type", vehicles[0])
+        self.assertNotIn("setpoint_celsius", vehicles[0])
+        snap = store.snapshot()
+        self.assertEqual(snap["incidents"], [])
+        self.assertEqual(snap["alerts"], [])
+        self.assertEqual(snap["compliance"], [])
+        self.assertTrue(
+            all(row["kind"] in ("received", "context") for row in snap["audit"])
+        )
+        store.close()
 
     def test_zero_temperature_is_persisted_and_alerts_deduplicated(self):
         engine = Engine(":memory:")
@@ -215,8 +239,8 @@ class PersistenceTests(unittest.TestCase):
 
     def test_stale_vehicles_remain_unknown_and_audit_history_is_preserved(self):
         store = Store(self.api_path)
-        store.ingest("telemetry", reading(0), iso(BASE))
-        store.ingest("telemetry", reading(5, vehicle_id="FRESH"), iso(BASE + 5))
+        store.ingest_received_telemetry(received(0), iso(BASE))
+        store.ingest_received_telemetry(received(5, vehicle_id="FRESH"), iso(BASE + 5))
         self.assertEqual(
             [v["vehicle_id"] for v in store.records("vehicles")],
             ["FRESH", "TEST-7"],
@@ -232,9 +256,9 @@ class PersistenceTests(unittest.TestCase):
         # Identity, observations and audit evidence all remain.
         self.assertIn("TEST-7", store.temp_history())
         self.assertIn("FRESH", store.temp_history())
-        audit = store.audit_trail()
+        audit = store.audit_trail(received_only=True)
         self.assertEqual({row["vehicle_id"] for row in audit}, {"TEST-7", "FRESH"})
-        self.assertTrue(all(row["kind"] == "telemetry" for row in audit))
+        self.assertTrue(all(row["kind"] == "received" for row in audit))
         store.close()
 
     def test_existing_history_is_backfilled_into_audit_on_startup(self):
@@ -336,10 +360,8 @@ class PersistenceTests(unittest.TestCase):
     def test_api_health_and_sse_snapshot_distinguish_connected_from_live(self):
         import asyncio
         import api.main as api
-        engine = Engine(":memory:")
         store = Store(self.api_path)
-        output = engine.process(reading(0), now=BASE)
-        store.ingest("telemetry", output["telemetry"], iso(BASE))
+        store.ingest_received_telemetry(received(0), iso(BASE))
         original_store = api.store
         with api.runtime_lock:
             original_runtime = dict(api.runtime)
@@ -371,7 +393,6 @@ class PersistenceTests(unittest.TestCase):
                 api.runtime.clear()
                 api.runtime.update(original_runtime)
             store.close()
-            engine.close()
 
 
     def test_ongoing_report_is_draft_and_finalizes_with_recovery(self):
@@ -429,6 +450,7 @@ class PersistenceTests(unittest.TestCase):
             store.db.commit()
             store.close()
             store = Store(self.api_path)
+            store._reconcile_existing_incidents()  # explicit legacy housekeeping, not the received-view startup
             records = store.records("incidents")
             self.assertEqual(len(records), 5)
             self.assertEqual(sum(i["status"] == "open" for i in records), 1)
@@ -461,7 +483,9 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(output["telemetry"]["incident"]["event_count"], 150)
             self.assertEqual(len(output["telemetry"]["incident"]["events"]), 128)
             self.assertEqual(len(store.records("incidents")[0]["events"]), 150)
-            self.assertNotIn("incident", store.temp_history()["TEST-7"][-1])
+            row = store.db.execute("SELECT payload FROM history WHERE vehicle_id=? ORDER BY ts DESC LIMIT 1", ("TEST-7",)).fetchone()
+            self.assertNotIn("incident", json.loads(row[0]))
+            self.assertNotIn("TEST-7", store.temp_history())  # legacy cargo is not received engine data
         finally:
             store.close()
             engine.close()
@@ -676,6 +700,30 @@ class ContextPersistenceTests(unittest.TestCase):
 
 
 class FleetDiscoveryTests(unittest.TestCase):
+    def test_context_restart_restores_latest_retained_revision(self):
+        from types import SimpleNamespace
+        partition = ("alerts", 0)
+        records = [
+            {"source": CONTEXT_SOURCE, "context_kind": "vehicle-health", "timestamp": iso(BASE)},
+            {"source": CONTEXT_SOURCE, "event_type": "context_checkpoint", "state": {"_revision": 4, "discovered_vehicle_ids": ["V001", "V002"]}},
+            {"source": CONTEXT_SOURCE, "event_type": "context_checkpoint", "state": {"_revision": 5, "discovered_vehicle_ids": ["V001", "V002", "V003"]}},
+        ]
+        class Reader:
+            def partitions_for_topic(self, _): return {0}
+            def beginning_offsets(self, _): return {partition: 0}
+            def end_offsets(self, _): return {partition: 3}
+            def assign(self, _): self.offset = 0
+            def seek(self, _, offset): self.offset = offset
+            def position(self, _): return self.offset
+            def poll(self, **_):
+                self.offset = 3
+                return {partition: [SimpleNamespace(offset=i, value=json.dumps(record).encode()) for i, record in enumerate(records)]}
+        recovered = restore_context_checkpoints({}, Reader(), "alerts", lambda t, p: (t, p))
+        self.assertEqual(recovered["_revision"], 5)
+        self.assertEqual(len(recovered["discovered_vehicle_ids"]), 3)
+        newer_cache = {"_revision": 10}
+        self.assertEqual(restore_context_checkpoints(newer_cache, Reader(), "alerts", lambda t, p: (t, p)), newer_cache)
+
     def test_default_context_has_no_hardcoded_fleet(self):
         self.assertEqual(DEFAULT_ACTIVE_IDS, ())
         event = ContextRules().process("logistics", {

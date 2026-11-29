@@ -1,5 +1,12 @@
 # Condense application setup (v2)
 
+> This document describes the **unchanged `ColdChain Processor v6`** deployment
+> for the original temperature exercise. Its generated cargo values
+> (`engineTemp - 100`, configured bounds, `synthetic_pharmaceuticals`) are
+> intentionally **not consumed by the received-only dashboard**. The judged
+> dashboard consumes raw telematics plus the separate `ColdChain Context v7`
+> transform documented in `context_setup.md`.
+
 ## What to deploy
 
 The current implementation is a Kafka-consuming Python application hosted on
@@ -93,7 +100,7 @@ Old Kafka outputs lack v2 incident snapshots. They do not reconstruct durable
 incidents automatically; historical causes/trends are treated as unverified.
 Keep persistent databases when restarting. Do not delete them to refresh the UI.
 
-## Dedicated simulator used by the dashboard demo
+## Dedicated simulator used by the original temperature exercise
 
 The local simulator generates its own fleet at startup. Set `FLEET_SIZE`,
 `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.env` to change it.

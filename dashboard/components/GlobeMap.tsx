@@ -38,23 +38,15 @@ const CELL_SIZE: Record<Exclude<Lod, "local">, number> = {
 };
 
 const SEVERITY_COLOR: Record<string, string> = {
-  normal: "#22c55e",
   warning: "#eab308",
-  predicted_breach: "#f97316",
-  active_breach: "#ef4444",
-  cold_breach: "#3b82f6",
-  recovering: "#2dd4bf",
   unknown: "#9ca3af",
+  normal: "#22c55e",
 };
 
 const SEVERITY_RANK: Record<string, number> = {
-  active_breach: 0,
-  cold_breach: 0,
-  predicted_breach: 1,
-  warning: 2,
-  recovering: 3,
-  normal: 4,
-  unknown: 5,
+  warning: 0,
+  unknown: 1,
+  normal: 2,
 };
 
 const WEB_MERCATOR_METERS_PER_PIXEL = 156543.03392804097;
@@ -190,7 +182,7 @@ function pathPositions(
   path: PathPoint[],
   height = 0
 ) {
-  // Route/trail geometry lives on the ellipsoid surface, not at a fixed
+  // Observed trail geometry lives on the ellipsoid surface, not at a fixed
   // altitude, so it hugs the globe at every camera angle.
   return Cesium.Cartesian3.fromDegreesArrayHeights(
     path.flatMap(([lat, lon]) => [lon, lat, height])

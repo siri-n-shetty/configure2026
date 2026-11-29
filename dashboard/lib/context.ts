@@ -123,7 +123,7 @@ export function shipmentDetail(item?: ContextItem | null): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** Short explanation used in cards, incidents and exported reports. */
+/** Short explanation used in context cards and the audit history view. */
 export function contextSummary(item: ContextItem): string {
   const kind = item.context_kind;
   const reasons = contextReasons(kind, item.metrics);

@@ -23,33 +23,21 @@ import type { TrailPoint, Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
 
 const SEVERITY_COLOR: Record<string, string> = {
-  normal: "#22c55e",
   warning: "#eab308",
-  predicted_breach: "#f97316",
-  active_breach: "#ef4444",
-  cold_breach: "#3b82f6",
-  recovering: "#2dd4bf",
   unknown: "#9ca3af",
+  normal: "#22c55e",
 };
 
 const SEVERITY_RANK: Record<string, number> = {
-  active_breach: 0,
-  cold_breach: 0,
-  predicted_breach: 1,
-  warning: 2,
-  recovering: 3,
-  normal: 4,
-  unknown: 5,
+  warning: 0,
+  unknown: 1,
+  normal: 2,
 };
 
 const SEVERITY_RADIUS: Record<string, number> = {
-  normal: 10,
   warning: 12,
-  predicted_breach: 14,
-  active_breach: 16,
-  cold_breach: 14,
-  recovering: 12,
   unknown: 8,
+  normal: 10,
 };
 
 const MAX_MARKERS = 200;
@@ -73,7 +61,10 @@ function zoomFromHeight(height: number, lat: number, viewportHeight: number) {
 }
 
 function severityLabel(s: string): string {
-  return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return (
+    { warning: "Attention", unknown: "Unknown / stale", normal: "Nominal" }[s] ??
+    "Unknown / stale"
+  );
 }
 
 function validPosition(lat: unknown, lon: unknown): lat is number {
@@ -392,10 +383,11 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
                 <Popup>
                   <div className="text-xs">
                     <div className="font-semibold">{v.vehicle_name}</div>
-                    <div>{v.temperature_celsius?.toFixed(1) ?? "—"}°C</div>
-                    <div className="capitalize">
-                      {severityLabel(v.severity)}
+                    <div>
+                      {(v.engine_temp_c ?? v.temperature_celsius)?.toFixed(1) ?? "—"}°C{" "}
+                      <span className="text-gray-500">engine</span>
                     </div>
+                    <div>{severityLabel(v.severity)}</div>
                   </div>
                 </Popup>
               </CircleMarker>
