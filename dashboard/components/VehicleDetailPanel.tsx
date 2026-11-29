@@ -19,6 +19,7 @@ interface Props {
   history: TempReading[];
   contexts?: Record<string, VehicleContext>;
   decision?: AttentionItem | null;
+  now?: number;
   onClose: () => void;
 }
 
@@ -57,31 +58,50 @@ function tirePressureText(value: unknown): string {
   return parts.length ? parts.join(" · ") : "—";
 }
 
-function telemetryAge(lastUpdated: string | null): string {
+function telemetryAge(lastUpdated: string | null, now: number = Date.now()): string {
   if (!lastUpdated) return "Unknown";
-  const diff = Math.floor((Date.now() - new Date(lastUpdated).getTime()) / 1000);
+  const diff = Math.floor((now - new Date(lastUpdated).getTime()) / 1000);
   if (!Number.isFinite(diff) || diff < -5) return "Invalid / future measurement time";
   if (diff < 2)  return "Just updated";
   if (diff < 60) return `Updated ${diff}s ago`;
   return `Updated ${Math.floor(diff / 60)}m ago`;
 }
 
-function Row({ label, value, valueClass }: { label: string; value: React.ReactNode; valueClass?: string }) {
+function Row({
+  label,
+  value,
+  valueClass,
+  source,
+}: {
+  label: string;
+  value: React.ReactNode;
+  valueClass?: string;
+  source?: "received" | "derived";
+}) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b ui-hairline py-2 last:border-0">
-      <span className="text-xs ui-muted">{label}</span>
+      <span className="text-xs ui-muted">
+        {label}
+        {source && (
+          <span className="ml-1.5 font-mono text-[9px] uppercase tracking-wide text-[#5f6a78]">
+            {source}
+          </span>
+        )}
+      </span>
       <span className={`text-right text-xs text-[#c7ced8] ${valueClass ?? ""}`}>{value}</span>
     </div>
   );
 }
 
-export default function VehicleDetailPanel({ vehicle: v, history, contexts = {}, decision, onClose }: Props) {
-  // Tick every second so duration + freshness stay live
-  const [now, setNow] = useState(Date.now());
+export default function VehicleDetailPanel({ vehicle: v, history, contexts = {}, decision, now: clock, onClose }: Props) {
+  // Tick every second so duration + freshness stay live. Replay frames pass
+  // their recorded clock instead, so the same rules apply to both modes.
+  const [localNow, setLocalNow] = useState(Date.now());
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const id = setInterval(() => setLocalNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+  const now = clock ?? localNow;
 
   // Close on Escape
   useEffect(() => {
@@ -94,7 +114,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
   const severity     = fresh ? v.severity : "unknown";
   const statusColor  = SEVERITY_COLOR[severity] ?? "#8b95a3";
   const statusLabel  = SEVERITY_LABEL[severity] ?? severity;
-  const freshness    = telemetryAge(v.last_updated);
+  const freshness    = telemetryAge(v.last_updated, now);
   const engineTemp   = v.engine_temp_c ?? v.temperature_celsius;
   const coolantTemp  = contexts["vehicle-health"]?.metrics?.coolant_temp_c;
   const shipmentId   = receivedShipmentId(contexts);
@@ -161,41 +181,49 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         <div className="px-5 pt-3 pb-1">
           <Row
             label={fresh ? "Engine temperature" : "Last observed engine temperature"}
+            source="received"
             value={engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
             valueClass="font-mono text-sm text-[#e6eaf0]"
           />
           <Row
             label="Coolant temperature"
+            source="received"
             value={typeof coolantTemp === "number" ? `${coolantTemp.toFixed(1)}°C` : "—"}
             valueClass="font-mono"
           />
           <Row
             label="Speed"
+            source="received"
             value={v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
             valueClass="font-mono"
           />
           <Row
             label="Fuel"
+            source="received"
             value={v.fuel_level_pct != null ? `${v.fuel_level_pct.toFixed(0)}%` : "—"}
             valueClass="font-mono"
           />
           <Row
             label="Ignition"
+            source="received"
             value={v.ignition ?? "—"}
             valueClass="capitalize"
           />
           <Row
             label="Engine RPM"
+            source="received"
             value={typeof v.rpm === "number" ? v.rpm.toFixed(0) : "—"}
             valueClass="font-mono"
           />
           <Row
             label="Tire pressure"
+            source="received"
             value={tirePressureText(v.tire_pressure_psi)}
             valueClass="text-[11px]"
           />
           <Row
             label="Observed GPS"
+            source="received"
             value={
               v.latitude != null && v.longitude != null
                 ? `${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}`
@@ -205,19 +233,26 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           />
           <Row
             label="Attention reason"
+            source="derived"
             value={v.cause || "No received rule crossed"}
             valueClass="text-[#c7ced8]"
           />
           <Row
             label="Telemetry freshness"
+            source="derived"
             value={freshness}
             valueClass=""
           />
           <Row
             label="Source"
+            source="received"
             value={v.source === "received_telematics" ? "received telematics" : "unknown"}
             valueClass=""
           />
+        </div>
+
+        <div className="px-5 pb-2 text-[10px] ui-muted">
+          received = field present in a datastream · derived = rule evaluated on received fields
         </div>
 
         {/* ── Context streams from the Condense Data Simulator ─────────── */}

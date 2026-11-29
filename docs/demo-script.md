@@ -16,6 +16,10 @@ Keep the recording to about 4:30 so there is margin.
 | 4:30–4:48 | Provenance and API health | “Incidents and Docs state clearly that no cargo breach or compliance evidence is inferred from the received streams. The health endpoint distinguishes a connected pipeline from actually live data.” Show the provenance table and `/health`. |
 | 4:48–4:58 | Repo SHA | “The judged commit SHA is shown here.” Show the final full commit SHA. |
 
+## Fallback if Kafka is unavailable
+
+If the live feed drops during the recording, use the **Replay** button in the dashboard header. It plays the static received-event recording in `dashboard/public/replay/received-session.json` through the same fleet brief, alerts, detail panel and history views. Show the `recorded` header badge and the replay control strip, and say: “This is a recorded replay of received Condense events, not a live Kafka connection. The same received-only rules apply.” Switch back with **Live** once the feed recovers.
+
 ## What to disclose verbally
 
 - Engine temperature is a received telematics field, **not** a cargo sensor. No setpoint, allowed range, door state or refrigeration state is available in the datastream.

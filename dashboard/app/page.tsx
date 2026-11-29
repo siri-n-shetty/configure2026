@@ -9,7 +9,9 @@ import {
 import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import FleetBrief from "../components/FleetBrief";
+import ReplayControls from "../components/ReplayControls";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
+import { isReplaySession, REPLAY_URL, type ReplaySession } from "../lib/replay";
 import type { Brief, AttentionItem } from "../lib/brief";
 import { canShowAllNormal, isFresh, mergeLatest } from "../lib/status";
 import { displayReceivedVehicle } from "../lib/received";
@@ -362,6 +364,22 @@ export default function Dashboard() {
   );
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [focusNonce, setFocusNonce] = useState(0);
+  const [mode, setMode] = useState<"live" | "replay">("live");
+  const modeRef = useRef<"live" | "replay">("live");
+  const [replay, setReplay] = useState<ReplaySession | null>(null);
+  const [frameIndex, setFrameIndex] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [speed, setSpeed] = useState(1);
+  const liveStateRef = useRef<{
+    vehicles: Vehicle[];
+    alerts: Alert[];
+    history: Record<string, TelemetrySample[]>;
+    contexts: Record<string, Record<string, VehicleContext>>;
+    audit: AuditEvent[];
+    brief: Brief | null;
+  } | null>(null);
+  // Read through a function so async work cannot be narrowed to one mode by TS.
+  const isReplay = () => modeRef.current === "replay";
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -386,7 +404,7 @@ export default function Dashboard() {
       fetchJson<AuditEvent[]>("/api/audit"),
     ])
       .then(([vs, as, hist, ctx, auditEvents]) => {
-        if (!active || snapshotSeen.current) return;
+        if (!active || snapshotSeen.current || isReplay()) return;
         setVehicles(vs);
         setAlerts(as);
         setHistory(hist);
@@ -407,11 +425,12 @@ export default function Dashboard() {
   useEffect(() => {
     let active = true;
     const loadBrief = async () => {
+      if (isReplay()) return;
       try {
         const response = await fetch(`${API_URL}/api/brief`);
         if (!response.ok) return;
         const data = (await response.json()) as Brief;
-        if (active) setBrief(data);
+        if (active && !isReplay()) setBrief(data);
       } catch {
         // Keep the last good brief if the decision endpoint is unavailable.
       }
@@ -439,6 +458,8 @@ export default function Dashboard() {
     };
 
     es.onmessage = (e: MessageEvent) => {
+      // A recorded session must not be overwritten by live Kafka events.
+      if (isReplay()) return;
       let event: { type: string; data: unknown };
       try { event = JSON.parse(e.data); } catch { return; }
 
@@ -541,10 +562,81 @@ export default function Dashboard() {
     return () => es.close();
   }, []);
 
+  // Recorded replay mode reuses the live dashboard components but freezes the
+  // clock at each recorded frame instead of following the Kafka feed.
+  const frameCount = replay?.frames.length ?? 0;
+  const currentFrame = replay?.frames[Math.min(frameIndex, frameCount - 1)] ?? null;
+  const effectiveNow = currentFrame ? Date.parse(currentFrame.t) || now : now;
+
+  useEffect(() => {
+    if (mode !== "replay" || !currentFrame) return;
+    setVehicles(currentFrame.vehicles);
+    setAlerts([]);
+    setHistory(currentFrame.history);
+    setContexts(currentFrame.contexts);
+    setAudit(currentFrame.audit);
+    setBrief(currentFrame.brief);
+  }, [mode, currentFrame]);
+
+  useEffect(() => {
+    if (mode === "replay" && frameCount > 0 && frameIndex >= frameCount - 1) {
+      setPlaying(false);
+    }
+  }, [mode, frameCount, frameIndex]);
+
+  useEffect(() => {
+    if (mode !== "replay" || !playing || frameCount < 2) return;
+    const timer = setInterval(() => {
+      setFrameIndex((index) => Math.min(index + 1, frameCount - 1));
+    }, Math.round(1100 / speed));
+    return () => clearInterval(timer);
+  }, [mode, playing, speed, frameCount]);
+
+  const toggleMode = async () => {
+    if (mode === "live") {
+      liveStateRef.current = { vehicles, alerts, history, contexts, audit, brief };
+      if (!replay) {
+        try {
+          const response = await fetch(REPLAY_URL);
+          if (!response.ok) return;
+          const data = (await response.json()) as unknown;
+          if (!isReplaySession(data)) return;
+          setReplay(data);
+        } catch {
+          return;
+        }
+      }
+      setFrameIndex(0);
+      setPlaying(true);
+      modeRef.current = "replay";
+      setMode("replay");
+      return;
+    }
+
+    modeRef.current = "live";
+    setMode("live");
+    setPlaying(false);
+    const saved = liveStateRef.current;
+    if (saved) {
+      setVehicles(saved.vehicles);
+      setAlerts(saved.alerts);
+      setHistory(saved.history);
+      setContexts(saved.contexts);
+      setAudit(saved.audit);
+      setBrief(saved.brief);
+    }
+  };
+
   // A legacy negative cargo alias must never be relabelled as engine temperature.
   const displayVehicles = vehicles.filter((v) => v.source === "received_telematics")
-    .map((v) => displayReceivedVehicle(v, contexts[v.vehicle_id] ?? v.contexts ?? {}, now, connected));
-  const telemetryLive = connected && streamStatus?.kafka_status === "receiving"
+    .map((v) => displayReceivedVehicle(
+      v,
+      contexts[v.vehicle_id] ?? v.contexts ?? {},
+      effectiveNow,
+      mode === "replay" || connected,
+    ));
+  const telemetryLive = mode === "live" && connected
+    && streamStatus?.kafka_status === "receiving"
     && isFresh(streamStatus.last_event_time, now) && isFresh(streamStatus.last_received_at, now);
   const unknownCount = displayVehicles.filter((v) => v.severity === "unknown").length;
   const attentionVehicles = displayVehicles.filter(
@@ -584,7 +676,7 @@ export default function Dashboard() {
         <div className="flex items-baseline gap-2 text-sm font-medium">
           ColdChain
           <span className="hidden text-[10px] font-normal ui-muted sm:inline">
-            / Condense live
+            {mode === "replay" ? "/ Condense recorded replay" : "/ Condense live"}
           </span>
         </div>
 
@@ -595,6 +687,9 @@ export default function Dashboard() {
         </div>
 
         <div className="ml-auto flex items-center gap-2">
+          <button onClick={toggleMode} className="ui-button">
+            {mode === "live" ? "Replay" : "Live"}
+          </button>
           <div className="flex items-center gap-1 rounded-md border ui-hairline p-0.5">
             <button
               onClick={() => switchView("globe")}
@@ -623,14 +718,18 @@ export default function Dashboard() {
             <span
               className="h-1.5 w-1.5 rounded-full"
               style={{
-                background: telemetryLive
-                  ? "#4f9e78"
-                  : connected
-                    ? "#d4a72c"
-                    : "#5f6a78",
+                background: mode === "replay"
+                  ? "#8b95a3"
+                  : telemetryLive
+                    ? "#4f9e78"
+                    : connected
+                      ? "#d4a72c"
+                      : "#5f6a78",
               }}
             />
-            {telemetryLive ? "live" : connected ? "stale" : "connecting"}
+            {mode === "replay"
+              ? "recorded"
+              : telemetryLive ? "live" : connected ? "stale" : "connecting"}
           </span>
           <MetricGuide />
         </div>
@@ -698,6 +797,22 @@ export default function Dashboard() {
               }}
             />
           )}
+
+          {mode === "replay" && replay && currentFrame && (
+            <div className="pointer-events-auto absolute bottom-4 left-4 z-[1000]">
+              <ReplayControls
+                label={replay.label}
+                timestamp={currentFrame.t}
+                frame={frameIndex}
+                frameCount={frameCount}
+                playing={playing}
+                speed={speed}
+                onTogglePlay={() => setPlaying((value) => !value)}
+                onSeek={(index) => setFrameIndex(index)}
+                onSpeed={(value) => setSpeed(value)}
+              />
+            </div>
+          )}
         </div>
 
         {feedOpen && (
@@ -709,7 +824,8 @@ export default function Dashboard() {
               audit={audit}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
-              canShowAllNormal={canShowAllNormal(displayVehicles, !!telemetryLive, now)}
+              canShowAllNormal={canShowAllNormal(displayVehicles, mode === "replay" || !!telemetryLive, effectiveNow)}
+              now={effectiveNow}
             />
           </aside>
         )}
@@ -721,6 +837,7 @@ export default function Dashboard() {
           history={detailHistory}
           contexts={contexts[selectedVehicleId ?? ""] ?? {}}
           decision={selectedDecision}
+          now={effectiveNow}
           onClose={() => setDetailsOpen(false)}
         />
       )}
