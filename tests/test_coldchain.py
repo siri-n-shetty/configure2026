@@ -630,9 +630,11 @@ class ContextRulesTests(unittest.TestCase):
             "asset_id": "VAN_011", "timestamp": iso(BASE + 10),
             "latitude": 13.05, "longitude": 77.5,
         })
-        self.assertEqual(len(moved), 1)
-        self.assertEqual(moved[0]["severity"], "warning")
-        self.assertEqual(moved[0]["context"]["metrics"]["transition"], "enter")
+        self.assertEqual(len(moved), 2)
+        self.assertEqual(moved[0]["context"]["metrics"]["transition"], "exit")
+        self.assertEqual(moved[1]["severity"], "warning")
+        self.assertEqual(moved[1]["context"]["metrics"]["transition"], "enter")
+        self.assertNotEqual(moved[0]["alert_id"], moved[1]["alert_id"])
 
     def test_logistics_drops_all_planned_route_geometry(self):
         events = self.rules.process("logistics", {

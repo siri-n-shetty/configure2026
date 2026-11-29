@@ -47,6 +47,14 @@ def _number(value):
     return result if math.isfinite(result) else None
 
 
+def observed_cell_id(latitude, longitude):
+    """0.02-degree observed grid, not a configured geofence or planned zone."""
+    lat, lon = _number(latitude), _number(longitude)
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return f"observed-{math.floor(lat / 0.02 + 1e-9):+04d}-{math.floor(lon / 0.02 + 1e-9):+04d}"
+
+
 def normalize_received_telemetry(raw):
     """Map only fields present in the official telematics datastream.
 
@@ -83,6 +91,10 @@ def normalize_received_telemetry(raw):
         "fuel_level_pct": _number(raw.get("fuelLevel", raw.get("fuel_level_pct"))),
         "tire_pressure_psi": raw.get("tirePressure") if isinstance(raw.get("tirePressure"), dict) else None,
         "ignition": raw.get("ignition") if isinstance(raw.get("ignition"), str) else None,
+        "run_id": str(raw["run_id"]) if raw.get("run_id") is not None else None,
+        "fleet_ids": list(dict.fromkeys(str(vid).strip() for vid in raw.get("fleet_ids", [])
+                                       if vid is not None and not isinstance(vid, bool) and str(vid).strip()))
+                     if isinstance(raw.get("fleet_ids"), list) else [],
         "severity": "normal",
         "cause": "",
     }
@@ -103,10 +115,61 @@ class Store:
             CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, vehicle_id TEXT, ts REAL, kind TEXT, payload TEXT);
             CREATE INDEX IF NOT EXISTS audit_vehicle_ts ON audit(vehicle_id, ts);
             CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+            CREATE TABLE IF NOT EXISTS zone_observations (
+                vehicle_id TEXT NOT NULL, timestamp TEXT NOT NULL, event_ts REAL NOT NULL,
+                run_id TEXT NOT NULL DEFAULT '', cell_id TEXT,
+                engine_temp_c REAL, speed_kmh REAL, rpm REAL, fuel_level_pct REAL,
+                tire_pressure_psi TEXT, severity TEXT, source TEXT NOT NULL,
+                PRIMARY KEY(vehicle_id,timestamp,run_id)
+            );
+            CREATE INDEX IF NOT EXISTS zone_observations_ts ON zone_observations(event_ts);
+            CREATE INDEX IF NOT EXISTS zone_observations_cell_ts ON zone_observations(cell_id,event_ts);
         """)
         self.db.commit()
         self._backfill_audit()
         self._restore_vehicle_records()
+        self._backfill_zone_observations()
+
+    def _insert_zone_observation(self, vehicle):
+        if vehicle.get("source") != "received_telematics":
+            return
+        stamp = self._stamp(event_seconds(vehicle["timestamp"]))
+        self.db.execute("""INSERT OR IGNORE INTO zone_observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            str(vehicle["vehicle_id"]), stamp, event_seconds(vehicle["timestamp"]),
+            str(vehicle.get("run_id") or ""), observed_cell_id(vehicle.get("latitude"), vehicle.get("longitude")),
+            _number(vehicle.get("engine_temp_c")), _number(vehicle.get("speed_kmh")),
+            _number(vehicle.get("rpm")), _number(vehicle.get("fuel_level_pct")),
+            json.dumps(vehicle["tire_pressure_psi"], allow_nan=False) if vehicle.get("tire_pressure_psi") is not None else None,
+            vehicle.get("severity"), vehicle["source"],
+        ))
+
+    def _backfill_zone_observations(self):
+        """Only received rows are eligible; legacy cargo history is never used."""
+        with self.lock, self.db:
+            for (raw,) in self.db.execute("SELECT payload FROM history").fetchall():
+                vehicle = json.loads(raw)
+                if vehicle.get("source") == "received_telematics":
+                    self._insert_zone_observation(vehicle)
+
+    def brief_inputs(self, since, until):
+        """One consistent, source-filtered snapshot for the decision engine."""
+        with self.lock:
+            rows = self.db.execute("""SELECT vehicle_id,timestamp,run_id,cell_id,engine_temp_c,
+                speed_kmh,rpm,fuel_level_pct,tire_pressure_psi,severity,source
+                FROM zone_observations WHERE source='received_telematics' AND event_ts>=? AND event_ts<=?
+                ORDER BY event_ts""", (since, until)).fetchall()
+            keys = ("vehicle_id", "timestamp", "run_id", "cell_id", "engine_temp_c", "speed_kmh", "rpm",
+                    "fuel_level_pct", "tire_pressure_psi", "severity", "source")
+            observations = [dict(zip(keys, row)) for row in rows]
+            for observation in observations:
+                value = observation["tire_pressure_psi"]
+                observation["tire_pressure_psi"] = json.loads(value) if value else None
+            context = []
+            for (raw,) in self.db.execute("SELECT payload FROM audit WHERE kind='context' AND ts>=? AND ts<=? ORDER BY ts", (since, until)):
+                event = json.loads(raw)
+                if event.get("source") == CONTEXT_SOURCE:
+                    context.append(event)
+            return {"vehicles": self.received_vehicles(), "zone_observations": observations, "context_events": context}
 
     def _backfill_audit(self):
         """Seed the audit trail from state persisted before audit existed."""
@@ -282,14 +345,23 @@ class Store:
         if not vehicle_id or not kind:
             raise ValueError("Missing context vehicle id or kind")
         ts = timestamp_seconds(data["timestamp"])
+        if ts > timestamp_seconds(received_at) + 5:
+            raise ValueError("Future context timestamp")
         identity = f"{vehicle_id}|{kind}"
+        audit_id = f"context-event:{data.get('alert_id') or hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()}"
         with self.lock, self.db:
+            if self.db.execute("SELECT 1 FROM audit WHERE id=?", (audit_id,)).fetchone():
+                return []
+            # Record every transition, including an exit and enter at the same
+            # timestamp. The latest context cache is not the event history.
+            self._audit(audit_id, vehicle_id, ts, "context", data)
             fresh = self._upsert("context", identity, ts, data)
-            if fresh:
-                self._audit(
-                    f"context:{identity}:{int(ts * 1_000_000)}",
-                    vehicle_id, ts, "context", data,
-                )
+            if not fresh and kind == "geofence":
+                previous = self.db.execute("SELECT ts,payload FROM context WHERE id=?", (identity,)).fetchone()
+                metrics = (data.get("context") or {}).get("metrics", {})
+                if previous and previous[0] == ts and metrics.get("transition") == "enter":
+                    self.db.execute("UPDATE context SET payload=? WHERE id=?", (json.dumps(data), identity))
+                    fresh = True
             row = self.db.execute(
                 "SELECT ts,payload FROM vehicles WHERE id=?", (vehicle_id,)
             ).fetchone()
@@ -340,6 +412,7 @@ class Store:
             vehicle["cause"] = ""
         events = []
         with self.lock, self.db:
+            self._insert_zone_observation(vehicle)
             if self._upsert("vehicles", vid, ts, vehicle):
                 reading = {
                     **vehicle,

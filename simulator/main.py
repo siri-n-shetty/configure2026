@@ -40,14 +40,7 @@ SEED = os.getenv("SIM_SEED")
 
 T_TOPIC = f"{PREFIX}cold-chain.temperature"
 
-producer = Producer({
-    "bootstrap.servers": BOOTSTRAP,
-    "security.protocol": "SASL_PLAINTEXT",
-    "sasl.mechanism": "SCRAM-SHA-512",
-    "sasl.username": USERNAME,
-    "sasl.password": PASSWORD,
-    "linger.ms": 50,
-})
+producer = None
 
 
 def publish(vehicle_id: str, payload: dict):
@@ -61,14 +54,14 @@ def publish(vehicle_id: str, payload: dict):
 
 # ── Dynamic fleet and movement ────────────────────────────────────────────────
 
-seed_value = int(SEED) if SEED and SEED.isdigit() else None
-FLEET, ROUTE_SOURCE = generate_fleet(
-    fleet_size=FLEET_SIZE,
-    stops_per_vehicle=STOPS_EACH,
-    seed=seed_value,
-)
-# A new simulator run publishes a new run_id so old GPS trails are discarded.
-RUN_ID = str(int(time.time() * 1000))
+FLEET = {}
+RUN_ID = ""
+
+
+def numeric_fleet(fleet, first_id=20101090):
+    """Keep generated closed-loop paths but use the official numeric ID series."""
+    return {str(first_id + index): {**cfg, "vid": str(first_id + index)}
+            for index, cfg in enumerate(fleet.values())}
 
 
 @dataclass
@@ -115,15 +108,15 @@ class Vehicle:
 
 # ── Received-field event builder ──────────────────────────────────────────────
 
-def telemetry_event(v: Vehicle) -> dict:
+def telemetry_event(v: Vehicle, fleet_ids=None, run_id=None, now=None) -> dict:
     """Build the official telematics shape; no cargo field is introduced."""
     lat, lon = v.location
     speed = round(v.speed_kmh, 1)
     engine_temp = round(88 + (v.speed_kmh - 45) * 0.08 + random.gauss(0, 0.2), 1)
     base_pressure = round(34 + random.gauss(0, 0.3), 1)
     return {
-        "vehicleId": v.vid,
-        "timestamp": int(time.time() * 1000),
+        "vehicleId": int(v.vid),
+        "timestamp": int((time.time() if now is None else now) * 1000),
         "location": {"lat": lat, "lon": lon},
         "speed": speed,
         "rpm": round(1800 + v.speed_kmh * 12),
@@ -136,17 +129,28 @@ def telemetry_event(v: Vehicle) -> dict:
             "rearRight": round(base_pressure - 0.2, 1),
         },
         "ignition": "on",
-        "fleet_ids": list(FLEET.keys()),
-        "run_id": RUN_ID,
+        "fleet_ids": list(FLEET.keys()) if fleet_ids is None else list(fleet_ids),
+        "run_id": RUN_ID if run_id is None else run_id,
     }
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 def main():
+    global producer, FLEET, RUN_ID
+    seed_value = int(SEED) if SEED and SEED.isdigit() else None
+    generated, route_source = generate_fleet(FLEET_SIZE, STOPS_EACH, seed=seed_value)
+    FLEET = numeric_fleet(generated, first_id=int(os.getenv("VEHICLE_ID_BASE", "20101090")))
+    RUN_ID = str(int(time.time() * 1000))
+    producer = Producer({
+        "bootstrap.servers": BOOTSTRAP,
+        "security.protocol": os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT"),
+        "sasl.mechanism": "SCRAM-SHA-512", "sasl.username": USERNAME,
+        "sasl.password": PASSWORD, "linger.ms": 50,
+    })
     vehicles = {cfg["vid"]: Vehicle(**cfg) for cfg in FLEET.values()}
     last_publish = {vid: 0.0 for vid in vehicles}
-    start = time.time()
+    last_tick = time.monotonic()
     dt = 1.0
 
     print(f"[simulator] Started - prefix: {PREFIX}")
@@ -154,7 +158,7 @@ def main():
     print(f"[simulator] Topic:   {T_TOPIC}")
     print(
         f"[simulator] Fleet:   {len(vehicles)} vehicles, "
-        f"{STOPS_EACH} internal waypoints each, routes: {ROUTE_SOURCE}"
+        f"{STOPS_EACH} internal waypoints each, routes: {route_source}"
     )
     print("[simulator] Fields:  received telematics only; no cargo profile")
     print("-" * 60)
@@ -171,8 +175,11 @@ def main():
 
     while running:
         now = time.time()
+        tick = time.monotonic()
+        elapsed = tick - last_tick
+        last_tick = tick
         for v in vehicles.values():
-            v.advance(dt)
+            v.advance(elapsed)
             if now - last_publish[v.vid] >= TELEMETRY_EVERY:
                 publish(v.vid, telemetry_event(v))
                 last_publish[v.vid] = now

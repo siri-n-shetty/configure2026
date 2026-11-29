@@ -20,6 +20,7 @@ from fastapi.responses import StreamingResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from api.storage import Store, normalize_received_telemetry, timestamp_seconds
+from api.decisions import build_brief, LOOKBACK_SECONDS
 from condense.context import CONTEXT_SOURCE
 
 load_dotenv()
@@ -45,7 +46,7 @@ store = None
 # Map state derived from observed GPS only. No fleet, planned route, stop or
 # depot is invented, and stale points are discarded by event time.
 trail_records: dict[str, deque] = defaultdict(lambda: deque(maxlen=TRAIL_LIMIT))
-run_ids: dict[str, str] = {}
+run_ids: dict[str, str | None] = {}
 
 
 def safe_seconds(value) -> float:
@@ -122,11 +123,15 @@ def enrich_telemetry(data: dict) -> dict:
         event_seconds = time.time()
 
     with state_lock:
+        records = trail_records[vid]
+        if records and event_seconds < records[-1][0]:
+            # Late samples may be archived, but must not reset the current run's trail.
+            return {**data, "trail": [[r[1], r[2]] for r in records], "route": [], "stops": []}
         # A new simulator run generates new coordinates. Discard the previous
         # run's breadcrumbs so the trail cannot mix two runs.
-        if run_id and run_ids.get(vid) != run_id:
+        if vid in run_ids and run_ids[vid] != run_id:
             trail_records[vid].clear()
-            run_ids[vid] = run_id
+        run_ids[vid] = run_id
 
         records = trail_records[vid]
         point = None
@@ -336,6 +341,13 @@ def health():
 @app.get("/api/vehicles")
 def get_vehicles():
     return store.received_vehicles() if store else []
+
+
+@app.get("/api/brief")
+def get_brief():
+    now = time.time()
+    inputs = store.brief_inputs(now - LOOKBACK_SECONDS, now + 5) if store else {"vehicles": [], "zone_observations": [], "context_events": []}
+    return build_brief(**inputs, now=now, stream_status=stream_status())
 
 
 @app.get("/api/incidents")
