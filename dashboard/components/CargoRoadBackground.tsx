@@ -12,9 +12,23 @@ export default function CargoRoadBackground() {
             <stop stopColor="#8ba9bc" />
             <stop offset="1" stopColor="#385b73" />
           </linearGradient>
+          <linearGradient id="cargo-day-sky" x2="0" y2="1">
+            <stop stopColor="#68b8e8" />
+            <stop offset="1" stopColor="#f7c98b" />
+          </linearGradient>
         </defs>
         <path fill="url(#cargo-sky)" d="M0 0h1600v900H0z" />
-        <circle cx="1300" cy="170" r="90" fill="#86c4ce" opacity=".1" />
+        <g className="cargo-day-scene">
+          <path fill="url(#cargo-day-sky)" d="M0 0h1600v900H0z" />
+          <circle cx="1300" cy="170" r="65" fill="#ffe4a0" />
+          <path d="M1060 245h130m-800-65h180" stroke="#fff5e5" strokeWidth="20" strokeLinecap="round" opacity=".4" />
+        </g>
+        <g className="cargo-night-scene">
+          <path d="M1325 106a56 56 0 1 0 35 99 60 60 0 0 1-35-99" fill="#d9edff" />
+          {[ [1050, 100], [1150, 240], [1450, 80], [1510, 280], [970, 200], [800, 110] ].map(([x, y]) => (
+            <circle key={`${x}:${y}`} cx={x} cy={y} r="2.5" fill="#edf6ff" />
+          ))}
+        </g>
         <path d="M0 490 210 330 470 490 770 290 1130 490 1420 320 1600 450V900H0Z" fill="#214152" />
         <path d="M0 570 280 450 520 570 920 420 1260 560 1600 460V900H0Z" fill="#142d38" />
         <path d="M0 660Q800 565 1600 660V900H0Z" fill="#13212c" />
@@ -26,17 +40,18 @@ export default function CargoRoadBackground() {
         <g className="cargo-truck-travel">
           <g className="cargo-truck-bob">
             <ellipse cx="1125" cy="721" rx="246" ry="17" fill="#030a10" opacity=".6" />
-            <rect x="875" y="516" width="340" height="176" rx="7" fill="url(#cargo-trailer)" stroke="#b0c9d7" strokeWidth="2" />
-            <path d="M890 536h310M890 668h310" stroke="#d1e1e8" opacity=".35" />
-            <path d="M920 525v154m40-154v154m40-154v154m40-154v154m40-154v154m40-154v154m40-154v154" stroke="#183b53" opacity=".25" />
+            <path d="M890 516h395q25 0 35 25l28 94v65H875V535q0-19 15-19Z" fill="#26888f" stroke="#a0d6d7" strokeWidth="2" />
+            {[895, 950, 1005, 1060, 1115, 1170].map((x) => (
+              <rect key={x} x={x} y="538" width="44" height="59" rx="5" fill="#142c40" stroke="#8fc6d3" />
+            ))}
+            <path d="M1230 538h54l29 59h-83Z" fill="#142c40" stroke="#8fc6d3" />
+            <path d="M886 625h439" stroke="#b6e5dc" strokeWidth="7" />
             <rect x="884" y="690" width="435" height="12" rx="3" fill="#182530" />
-            <path d="M1225 580h74l49 55v65h-123Z" fill="#26888f" stroke="#7cc4c7" strokeWidth="2" />
-            <path d="M1277 591h17l35 41h-52Z" fill="#142c40" />
-            <rect x="1236" y="591" width="31" height="41" rx="3" fill="#142c40" />
-            <path d="M1272 638v54m-29-46h14" stroke="#a0d6d7" strokeWidth="3" />
+            <path d="M1240 636h49v58h-49Z" fill="#183b53" stroke="#a0d6d7" strokeWidth="2" />
+            <path className="cargo-night-scene" d="M1349 669 1570 625v110l-221-56Z" fill="#ffe5a2" opacity=".2" />
             <rect x="1336" y="667" width="13" height="12" rx="2" fill="#ffe5a2" />
             <rect x="872" y="678" width="6" height="10" fill="#e69072" />
-            {[922, 972, 1245, 1309].map((x) => (
+            {[952, 1300].map((x) => (
               <g key={x} className="cargo-truck-wheel" style={{ transformOrigin: `${x}px 703px` }}>
                 <circle cx={x} cy="703" r="23" fill="#080e15" stroke="#253443" strokeWidth="4" />
                 <circle cx={x} cy="703" r="11" fill="#8c9fac" />

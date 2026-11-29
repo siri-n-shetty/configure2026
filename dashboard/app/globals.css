@@ -201,7 +201,9 @@ body {
 }
 
 .cargo-road-markings { animation: cargo-road-roll 2.5s linear infinite; }
-.cargo-truck-travel { animation: cargo-travel 12s ease-in-out infinite alternate; }
+.cargo-truck-travel { animation: cargo-travel 6s ease-in-out infinite alternate; }
+.cargo-day-scene { animation: cargo-day-cycle 10s ease-in-out infinite; }
+.cargo-night-scene { animation: cargo-night-cycle 10s ease-in-out infinite; }
 .cargo-truck-bob { animation: cargo-bob 1.2s ease-in-out infinite alternate; }
 .cargo-truck-wheel { animation: cargo-wheel 1.5s linear infinite; }
 
@@ -209,9 +211,19 @@ body {
 @keyframes cargo-travel { from { transform: translateX(-90px); } to { transform: translateX(65px); } }
 @keyframes cargo-bob { to { transform: translateY(-2px); } }
 @keyframes cargo-wheel { to { transform: rotate(360deg); } }
+@keyframes cargo-day-cycle {
+  0%, 15%, 100% { opacity: 1; }
+  45%, 65% { opacity: 0; }
+}
+@keyframes cargo-night-cycle {
+  0%, 15%, 100% { opacity: 0; }
+  45%, 65% { opacity: 1; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .cargo-road-markings, .cargo-truck-travel, .cargo-truck-bob, .cargo-truck-wheel { animation: none; }
+  .cargo-day-scene { animation: none; opacity: 1; }
+  .cargo-night-scene { animation: none; opacity: 0; }
 }
 
 @media (max-height: 700px), (max-width: 639px) {
