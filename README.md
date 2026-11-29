@@ -1,4 +1,4 @@
-# ColdChain Intelligence
+# Cargora
 
 **Configure 2026 Hackathon** — Live fleet telemetry and context monitoring with Condense.
 
@@ -13,11 +13,15 @@ Both contributors authored commits on the default branch. GitHub also lists them
 
 ## Submission artifacts
 
-- [Architecture diagram](docs/architecture.md)
-- [Write-up](docs/writeup.md)
-- [Declarations — reused code, AI tools and outside help](docs/declarations.md)
-- [Demo video script](docs/demo-script.md)
-- [LICENSE](LICENSE) (MIT)
+The judge-facing bundle is in [`submission/`](submission/):
+
+- [Project information](submission/project-information.md)
+- [Condense pipeline](submission/condense-pipeline.md)
+- [Architecture diagram](submission/architecture-diagram.md)
+- [Project write-up](submission/project-writeup.md)
+- [Declarations — reused code, AI tools and outside help](submission/declarations.md)
+
+Supporting docs: [architecture](docs/architecture.md), [write-up](docs/writeup.md), [declarations](docs/declarations.md), [demo script](docs/demo-script.md) and [LICENSE](LICENSE) (MIT).
 
 ---
 
