@@ -24,6 +24,22 @@ export const CONTEXT_KIND_LABEL: Record<string, string> = {
   logistics: "Shipment context",
 };
 
+export const FLEET_SLOT_COUNT = 5;
+
+/** Same modulo rule used by the v7 transform to join simulator asset pools. */
+export function simulatorSlot(assetId: string | null | undefined): number | null {
+  const match = /(?:^|\D)(\d+)$/.exec(String(assetId ?? ""));
+  if (!match) return null;
+  return ((Number(match[1]) - 1) % FLEET_SLOT_COUNT) + 1;
+}
+
+export function contextMappingLine(assetId: string, vehicleName: string): string {
+  const slot = simulatorSlot(assetId);
+  return slot == null
+    ? `Condense simulator asset ${assetId} · mapped to ${vehicleName}`
+    : `Condense simulator asset ${assetId} · slot ${slot}/${FLEET_SLOT_COUNT} → ${vehicleName}`;
+}
+
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }

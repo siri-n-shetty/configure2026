@@ -4,6 +4,13 @@
 
 Provides event-time temperature-excursion early warnings, unconfirmed suspected causes, and durable incident evidence through a Condense-hosted Kafka application. Demo temperature profiles are synthetic, not validated pharmaceutical limits. Evidence is not certified compliance or tamper-evident storage.
 
+## Contributors
+
+- Siri N Shetty — [@siri-n-shetty](https://github.com/siri-n-shetty)
+- Shashwat Solanki — [@ShashwatSolanki](https://github.com/ShashwatSolanki)
+
+Both contributors authored commits on the default branch. GitHub also lists them in **Insights → Contributors**; refresh that page if the sidebar looks stale.
+
 ## Submission artifacts
 
 - [Architecture diagram](docs/architecture.md)
@@ -75,7 +82,7 @@ Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.e
 - **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers (bounded to 200). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
 - **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle panel. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
 - **Sidebar** — Fleet, Alerts, History and Docs are fixed-width tabs with a shared scroll area, so new alerts cannot resize the page. Every fleet row has a **History →** shortcut. The History tab lets you pick any vehicle and shows its API telemetry samples, alerts and compliance records in one timeline; the picker itself does not move the map. The Docs tab has an **Export CSV** action for the current compliance evidence, including an empty export when no records have arrived yet.
-- **Selected vehicle** — the compact panel shows current temperature, setpoint, deviation, rate, speed and severity, with a **Details & chart →** action. The detail panel adds event-time temperature history, allowed-range shading, door intervals, suspected cause, incident duration and telemetry freshness. It also shows the latest v7 health, driver-safety, observed-zone and shipment context, with the original simulator asset id and an explicit synthetic-correlation disclaimer.
+- **Selected vehicle** — the compact panel shows current temperature, setpoint, deviation, rate, speed and severity, with a **Details & chart →** action. The detail panel adds event-time temperature history, allowed-range shading, door intervals, suspected cause, incident duration and telemetry freshness. It also shows the latest v7 health, driver-safety, observed-zone and shipment context, with the original simulator asset id, its mapped fleet slot, and an explicit note that the join is for the demo only.
 - **GPS trails** — the map draws only the selected vehicle's observed breadcrumb trail in the current severity colour. Consecutive samples are connected only when they are close enough to be plausible; a distant jump breaks the trail instead of drawing a line across the map. The line does not claim the physical road path between readings. The official telematics feed does not publish planned routes, stops or destinations, so the API clears those fields explicitly and the UI does not invent them. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Invalid GPS points, large time gaps and vehicles whose newest event is older than 45 seconds are discarded, so stale IDs and old breadcrumbs cannot linger on the map. Derived trails are also cleared from SQLite on API restart because they are not durable facts.
 
 ### Reading the metrics
@@ -244,7 +251,7 @@ API health: http://localhost:8000/health
 ## Context processor v7
 
 - `condense/context_transform.py` is a second, independent Condense transform, packaged with `condense/requirements.txt` and `condense/Dockerfile`. It consumes the four Data Simulator raw topics and publishes tagged context into the existing `alerts` topic because the team account is limited to 10 topics.
-- Context events carry `source=coldchain-context-v7`, `context_kind`, `source_asset_id` and a synthetic index correlation label. The API persists them separately and joins them to a vehicle without changing its cargo-telemetry freshness.
+- Context events carry `source=coldchain-context-v7`, `context_kind`, `source_asset_id` and an index-mapped asset label. The API persists them separately and joins them to a vehicle by trailing-number slot without changing its cargo-telemetry freshness.
 - Vehicle health and driver behaviour emit warnings on conservative thresholds plus rate-limited nominal summaries. Logistics drops planned route, stop sequence and delivery window. The geofence simulator emits observed GPS, so v7 derives coarse observed grid transitions instead of inventing named zones.
 - `ColdChain Processor v6` remains unchanged; do not run the local context runner and a deployed v7 transform at the same time.
 

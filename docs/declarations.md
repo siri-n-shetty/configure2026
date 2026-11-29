@@ -2,13 +2,14 @@
 
 ## Team ownership
 
-The backend, Condense application, simulator, API and dashboard in this repository were written by the team during the Configure 2026 build window (28–29 November 2026). The local `main` branch and the Cesium frontend branch were merged with both sides' unique work retained. No prebuilt project backend or renamed starter backend was submitted.
+The backend, Condense application, simulator, API and dashboard in this repository were written by Siri N Shetty and Shashwat Solanki during the Configure 2026 build window (28–29 November 2026). The local `main` branch and the Cesium frontend branch were merged with both sides' unique work retained. No prebuilt project backend or renamed starter backend was submitted.
 
 ## Reused code, libraries and assets
 
 | Item | Source | License / terms | How used |
 |---|---|---|---|
 | Next.js 14, React 18 | npm | MIT | Dashboard framework |
+| @fontsource/space-grotesk, @fontsource/space-mono | npm | SIL Open Font License 1.1 | Self-hosted Space Grotesk and Space Mono fonts |
 | TypeScript, Tailwind CSS | npm | Apache-2.0 / MIT | UI implementation |
 | CesiumJS 1.147.0 | jsDelivr CDN | Apache-2.0 | 3D globe |
 | Leaflet + react-leaflet | npm | BSD-2-Clause / MIT | 2D map |

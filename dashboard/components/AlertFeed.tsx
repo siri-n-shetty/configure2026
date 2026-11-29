@@ -482,7 +482,7 @@ function IncidentCard({
           })}
           <div className="text-[10px] leading-relaxed text-gray-500">
             Latest observation per vehicle; not time-matched to this incident.
-            Context assets are index-mapped for the demo.
+            Context assets are index-mapped by trailing number for the demo.
           </div>
         </div>
       )}
@@ -678,7 +678,7 @@ function printVehicleReport(
             .join("")
         : "";
       const contextNote = contextRows
-        ? `<tr><td>Context note</td><td>Latest observation per vehicle; not time-matched to this incident. Assets are index-mapped for the demo.</td></tr>`
+        ? `<tr><td>Context note</td><td>Latest observation per vehicle; not time-matched to this incident. Assets are index-mapped by trailing number for the demo.</td></tr>`
         : "";
 
       return `<div class="incident ${isResolved ? "resolved" : "open"}">

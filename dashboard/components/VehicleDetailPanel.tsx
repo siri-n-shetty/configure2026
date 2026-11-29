@@ -8,9 +8,11 @@ import { cargoLabel } from "../lib/labels";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
+  contextMappingLine,
   contextNominalNote,
   contextReasons,
   isAttention,
+  simulatorSlot,
 } from "../lib/context";
 
 interface Props {
@@ -226,6 +228,24 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
             <div className="text-xs font-semibold text-gray-400 mb-2">
               Condense context streams
             </div>
+            <details className="mb-2 rounded border border-gray-800 bg-gray-950/40 px-2 py-1.5">
+              <summary className="cursor-pointer text-[10px] text-cyan-300 hover:text-cyan-200">
+                Why the source IDs differ
+              </summary>
+              <p className="mt-1.5 text-[10px] leading-relaxed text-gray-400">
+                Each Condense simulator stream has its own asset pool. The trailing number is
+                mapped onto the five-vehicle demo fleet:{" "}
+                {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind])
+                  .map((kind) => {
+                    const asset = contexts[kind].source_asset_id;
+                    const slot = simulatorSlot(asset);
+                    return slot == null ? asset : `${asset} → slot ${slot}`;
+                  })
+                  .join(" · ")}
+                . All are shown under {v.vehicle_name}; they are index-mapped simulator
+                assets, not one physical vehicle.
+              </p>
+            </details>
             <div className="space-y-2">
               {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).map((kind) => {
                 const item = contexts[kind];
@@ -286,15 +306,15 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                       </div>
                     </details>
                     <div className="text-[10px] text-gray-600 mt-1.5">
-                      Source {item.source_asset_id} · Condense simulator · index-mapped asset
+                      {contextMappingLine(item.source_asset_id, v.vehicle_name)}
                     </div>
                   </div>
                 );
               })}
             </div>
             <p className="text-[10px] text-gray-600 mt-2">
-              Context comes from the provided Condense Data Simulator. Asset IDs are
-              index-mapped for the demo and are not a claim of common physical identity.
+              Context comes from the provided Condense Data Simulator. Slot mapping is a demo
+              join only, not a claim that these assets are the same physical vehicle.
             </p>
           </div>
         )}
