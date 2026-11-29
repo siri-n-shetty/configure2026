@@ -152,18 +152,9 @@ export default function FleetBrief({ brief, onSelect }: Props) {
                         {index + 1}
                       </span>
                       <div className="flex-1 min-w-0">
-                        <div className="text-base font-bold text-white mb-0.5">
+                        <div className="text-base font-bold text-white">
                           {row.vehicle_id}
                         </div>
-                        <span
-                          className="text-xs font-bold px-2 py-0.5 rounded inline-flex items-center gap-1"
-                          style={{
-                            color: LEVEL_COLOR[row.level] ?? "#6b7280",
-                            background: `${LEVEL_COLOR[row.level] ?? "#6b7280"}25`
-                          }}
-                        >
-                          {LEVEL_ICON[row.level]} {row.level}
-                        </span>
                       </div>
                       {row.metrics.engine_temp_c != null && (
                         <span
