@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import type { Vehicle, TempReading, VehicleContext } from "../app/page";
 import TemperatureChart from "./TemperatureChart";
 import { isFresh } from "../lib/status";
-import { vehicleNumberLabel, vehicleNameLabel } from "../lib/vehicle";
 import type { AttentionItem } from "../lib/brief";
 import {
   CONTEXT_KIND_LABEL,
@@ -14,6 +13,7 @@ import {
   contextReasons,
   isAttention,
 } from "../lib/context";
+import { vehicleNumberLabel, vehicleNameLabel } from "../lib/vehicle";
 
 interface Props {
   vehicle: Vehicle;
@@ -145,14 +145,14 @@ export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history,
       >
         {/* ── Header - More prominent ──────────────────────────────────── */}
         <div className={`border-b p-6 ${
-          isWarning 
-            ? "border-amber-500/30 bg-gradient-to-r from-amber-500/10 to-transparent" 
+          isWarning
+            ? "border-amber-500/30 bg-gradient-to-r from-amber-500/10 to-transparent"
             : "border-[#202832]"
         }`}>
           <div className="flex items-start justify-between">
             <div>
               <div className="flex items-center gap-3 mb-2">
-                <span className="text-2xl font-bold text-[#e6eaf0]">
+                <span className="text-base font-semibold text-[#e6eaf0]">
                   {vehicleNumber
                     ? vehicleNumberLabel(v.vehicle_id, { [v.vehicle_id]: vehicleNumber })
                     : v.vehicle_name}
@@ -169,11 +169,11 @@ export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history,
                 )}
               </div>
               <div className="flex items-center gap-3">
-                <span 
-                  className="h-4 w-4 rounded-full" 
-                  style={{ background: statusColor, boxShadow: `0 0 12px ${statusColor}80` }} 
+                <span
+                  className="h-4 w-4 rounded-full"
+                  style={{ background: statusColor }}
                 />
-                <span className={`text-base font-semibold ${
+                <span className={`text-sm font-medium ${
                   isWarning ? "text-amber-400" : severity === "normal" ? "text-green-400" : "text-gray-400"
                 }`}>
                   {statusLabel}
@@ -214,8 +214,8 @@ export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history,
                       {reason.detail && <p className="text-sm text-[#8b95a3] mt-1">{reason.detail}</p>}
                       <div className="flex items-center gap-2 mt-2 text-xs">
                         <span className={`px-1.5 py-0.5 rounded ${
-                          reason.derived 
-                            ? "bg-purple-500/15 text-purple-400" 
+                          reason.derived
+                            ? "bg-purple-500/15 text-purple-400"
                             : "bg-blue-500/15 text-blue-400"
                         }`}>
                           {reason.derived ? "derived" : "received"}
@@ -238,16 +238,16 @@ export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history,
           <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-4">
             Vehicle telemetry
           </h3>
-          
+
           {/* Primary metrics - highlighted cards */}
           <div className="grid grid-cols-2 gap-4 mb-5">
             <div className={`rounded-xl p-4 border ${
-              (engineTemp ?? 0) > 100 
-                ? "bg-amber-500/10 border-amber-500/30" 
+              (engineTemp ?? 0) > 100
+                ? "bg-amber-500/10 border-amber-500/30"
                 : "bg-[#111820] border-[#202832]"
             }`}>
               <div className="text-xs text-[#8b95a3] mb-1">Engine temperature</div>
-              <div className={`text-2xl font-bold font-mono ${
+              <div className={`text-base font-medium font-mono ${
                 (engineTemp ?? 0) > 100 ? "text-amber-400" : "text-[#e6eaf0]"
               }`}>
                 {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
@@ -256,7 +256,7 @@ export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history,
             </div>
             <div className="rounded-xl p-4 bg-[#111820] border border-[#202832]">
               <div className="text-xs text-[#8b95a3] mb-1">Speed</div>
-              <div className="text-2xl font-bold font-mono text-[#e6eaf0]">
+              <div className="text-base font-medium font-mono text-[#e6eaf0]">
                 {v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
               </div>
               <div className="text-[10px] text-blue-400 mt-1">Received</div>
@@ -370,79 +370,134 @@ export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history,
                 simulator assets are demo associations, not proof of one physical vehicle.
               </p>
             </details>
-            <div className="space-y-3">
+            <div className="space-y-4">
               {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).map((kind) => {
                 const item = contexts[kind];
                 const itemFresh = isFresh(item.timestamp, now);
                 const attention = isAttention(item);
-                const color = attention ? "#f59e0b" : "#22c55e";
                 const reasons = contextReasons(kind, item.metrics);
+
+                // Icons for each context kind
+                const icons: Record<string, string> = {
+                  "vehicle-health": "🔧",
+                  "driver-behavior": "🚗",
+                  "geofence": "📍",
+                  "logistics": "📦",
+                };
+
                 const keys: Record<string, string[]> = {
                   "vehicle-health": ["engine_temp_c", "coolant_temp_c", "oil_pressure_psi", "battery_voltage", "dtc_count"],
                   "driver-behavior": ["speed_kmh", "longitudinal_acceleration_mps2", "lateral_acceleration_mps2", "seatbelt_fastened", "phone_detected", "eyes_closed"],
                   geofence: ["zone_id", "previous_zone_id", "transition", "speed_kmh"],
                   logistics: ["shipment_id", "delivery_priority", "package_count", "total_weight_kg"],
                 };
+
                 return (
-                  <div key={kind} className={`rounded-xl p-4 border ${
-                    attention 
-                      ? "bg-amber-500/10 border-amber-500/30" 
-                      : "bg-[#111820] border-[#202832]"
-                  }`}>
-                    <div className="flex items-center justify-between gap-3 mb-2">
-                      <span className="text-base font-semibold text-[#e6eaf0]">
-                        {CONTEXT_KIND_LABEL[kind] ?? kind}
-                      </span>
-                      <span className={`flex items-center gap-2 px-2 py-1 rounded-full text-xs font-medium ${
-                        attention 
-                          ? "bg-amber-500/20 text-amber-400" 
-                          : "bg-green-500/20 text-green-400"
-                      }`}>
-                        <span 
-                          className="h-2 w-2 rounded-full" 
-                          style={{ background: color, boxShadow: `0 0 6px ${color}60` }} 
-                        />
-                        {itemFresh ? "Live" : "Last observation"} · {attention ? "Attention" : "Nominal"}
-                      </span>
+                  <div
+                    key={kind}
+                    className={`rounded-lg overflow-hidden border ${
+                      attention
+                        ? "border-amber-500/25 bg-[#111820]"
+                        : "border-[#202832] bg-[#111820]"
+                    }`}
+                  >
+                    {/* Header */}
+                    <div className="px-5 py-4">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-semibold text-[#e6eaf0]">
+                            {CONTEXT_KIND_LABEL[kind] ?? kind}
+                          </span>
+                        </div>
+                        <span className={`flex items-center gap-2 px-2 py-1 rounded text-xs font-medium ${
+                          attention
+                            ? "bg-amber-500/10 text-amber-300"
+                            : "text-[#8b95a3]"
+                        }`}>
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              background: attention ? "#f59e0b" : "#22c55e",
+                            }}
+                          />
+                          {itemFresh ? "Live" : "Stale"} · {attention ? "Attention" : "Nominal"}
+                        </span>
+                      </div>
+                      <p className="mt-3 text-sm leading-relaxed text-[#e6eaf0]">{item.message}</p>
                     </div>
-                    <p className="text-sm leading-relaxed text-[#c7ced8] mb-3">{item.message}</p>
-                    <div className="border-t border-[#202832] pt-3">
-                      <span className={`text-xs font-semibold ${attention ? "text-amber-400" : "text-green-400"} block mb-2`}>
-                        {attention ? "⚠ Why attention:" : "✓ Why nominal:"}
-                      </span>
+
+                    {/* Why attention/nominal section */}
+                    <div className="px-5 py-4 border-t border-[#202832]">
+                      <div className={`text-sm font-medium mb-3 ${attention ? "text-amber-400" : "text-[#c7ced8]"}`}>
+                        {attention ? "Why attention:" : "Why nominal:"}
+                      </div>
                       {attention && reasons.length ? (
-                        <ul className="space-y-1">
+                        <div className="space-y-2">
                           {reasons.map((reason, ri) => (
-                            <li key={ri} className="flex items-start gap-2 text-xs text-[#8b95a3]">
-                              <span className="mt-0.5 text-amber-500/60 shrink-0">·</span>
-                              {reason}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <span className="text-xs text-[#8b95a3]">{contextNominalNote(kind)}</span>
-                      )}
-                    </div>
-                    <details className="mt-3">
-                      <summary className="cursor-pointer text-xs text-blue-400 hover:text-blue-300 font-medium">
-                        Show all observed fields
-                      </summary>
-                      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
-                        {(keys[kind] ?? [])
-                          .filter((key) => item.metrics?.[key] != null)
-                          .map((key) => (
-                            <div key={key} className="flex items-baseline justify-between gap-2">
-                              <span className="text-[10px] text-[#6b7280] truncate">
-                                {key.replace(/_/g, " ")}
-                              </span>
-                              <span className="font-mono text-xs text-[#c7ced8] shrink-0">
-                                {metricText(item.metrics[key])}
-                              </span>
+                            <div
+                              key={ri}
+                              className="flex items-center gap-3 py-1"
+                            >
+                              <span className="text-amber-400 font-bold">•</span>
+                              <span className="text-sm text-[#e6eaf0]">{reason}</span>
                             </div>
                           ))}
+                        </div>
+                      ) : (
+                        <div className="text-sm text-[#c7ced8]">
+                          {contextNominalNote(kind)}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Observed fields - expanded by default for attention items */}
+                    <details className="group" open={attention}>
+                      <summary className="px-5 py-3 cursor-pointer bg-[#0d1218] hover:bg-[#111820] transition-colors border-t border-[#202832]">
+                        <span className="text-sm font-medium text-blue-400 group-open:text-blue-300">
+                          ▼ Observed fields
+                        </span>
+                      </summary>
+                      <div className="px-5 py-4 bg-[#0a0e14] border-t border-[#202832]">
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                          {(keys[kind] ?? [])
+                            .filter((key) => item.metrics?.[key] != null)
+                            .map((key) => {
+                              const val = item.metrics[key];
+                              const isHighValue = typeof val === "number" && (
+                                (key === "engine_temp_c" && val > 100) ||
+                                (key === "coolant_temp_c" && val > 105) ||
+                                (key === "speed_kmh" && val > 90)
+                              );
+                              const isBoolWarning = val === true && (key === "phone_detected" || key === "eyes_closed");
+                              const isBoolWarning2 = val === false && key === "seatbelt_fastened";
+                              const highlight = isHighValue || isBoolWarning || isBoolWarning2;
+
+                              return (
+                                <div
+                                  key={key}
+                                  className={`rounded-lg px-3 py-2.5 border ${
+                                    highlight
+                                      ? "bg-amber-500/5 border-amber-500/20"
+                                      : "bg-[#111820] border-[#202832]"
+                                  }`}
+                                >
+                                  <div className="text-[10px] text-[#6b7280] uppercase tracking-wide mb-1">
+                                    {key.replace(/_/g, " ")}
+                                  </div>
+                                  <div className={`font-mono text-sm font-medium ${
+                                    highlight ? "text-amber-400" : "text-white"
+                                  }`}>
+                                    {metricText(item.metrics[key])}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
                       </div>
                     </details>
-                    <div className="mt-3 text-xs text-[#6b7280]">
+
+                    {/* Footer */}
+                    <div className="px-5 py-2.5 bg-[#0a0e14] border-t border-[#202832] text-xs text-[#6b7280]">
                       {contextMappingLine(
                         item.source_asset_id,
                         vehicleNumber

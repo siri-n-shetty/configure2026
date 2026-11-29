@@ -9,16 +9,17 @@ import {
 import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import FleetBrief from "../components/FleetBrief";
+import FleetKPIStrip from "../components/FleetKPIStrip";
 import ReplayControls from "../components/ReplayControls";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
 import { isReplaySession, REPLAY_URL, type ReplaySession } from "../lib/replay";
 import type { Brief, AttentionItem } from "../lib/brief";
 import { canShowAllNormal, isFresh, mergeLatest } from "../lib/status";
 import { displayReceivedVehicle } from "../lib/received";
-import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
 import type { MapView } from "../lib/mapView";
+import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
 
 type MapProps = {
   vehicles: Vehicle[];
@@ -295,15 +296,13 @@ function SelectedVehiclePanel({
   return (
     <div className="ui-panel absolute right-4 top-4 z-[1100] w-56 rounded-lg p-3 text-xs">
       <div className="flex items-center justify-between">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="font-medium text-[#e6eaf0]">
-            {vehicleNumber ? vehicleNumberLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber }) : vehicle.vehicle_name}
-          </span>
-          {vehicleNumber && (
-            <span className="truncate text-[10px] text-[#6b7280]" title="Received fleet ID">
-              {vehicle.vehicle_id}
-            </span>
-          )}
+        <span
+          className="font-medium text-[#e6eaf0]"
+          title={`Received ID ${vehicle.vehicle_id}`}
+        >
+          {vehicleNumber
+            ? vehicleNumberLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber })
+            : vehicle.vehicle_name}
         </span>
         <button
           onClick={onClose}
@@ -655,6 +654,12 @@ export default function Dashboard() {
   const attentionVehicles = displayVehicles.filter(
     (v) => v.severity === "warning"
   ).length;
+
+  // Calculate stream lag from last event time
+  const streamLag = streamStatus?.last_event_time
+    ? Math.max(0, (effectiveNow - new Date(streamStatus.last_event_time).getTime()) / 1000)
+    : null;
+
   const selectedVehicle = displayVehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
@@ -784,7 +789,17 @@ export default function Dashboard() {
             />
           </div>
 
-          <div className="pointer-events-auto absolute left-4 top-12 z-[1000] w-[min(860px,calc(100%-2rem))]">
+          {/* Shared flow keeps the KPI row and brief from overlapping. */}
+          <div className="pointer-events-none absolute inset-x-4 top-4 z-[1000] flex flex-col items-start gap-3">
+          <div className="pointer-events-auto w-full">
+            <FleetKPIStrip
+              vehicles={displayVehicles}
+              streamLag={streamLag}
+              now={effectiveNow}
+            />
+          </div>
+
+          <div className="pointer-events-auto w-full max-w-[1100px]">
             <FleetBrief
               brief={brief}
               onSelect={selectVehicle}
@@ -794,8 +809,9 @@ export default function Dashboard() {
               now={effectiveNow}
             />
           </div>
+          </div>
 
-          <div className="pointer-events-none absolute left-4 top-4 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
+          <div className="pointer-events-none absolute left-4 bottom-20 z-[1000] text-[11px] leading-relaxed text-[#8b95a3] [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]">
             <div className="text-[#e6eaf0]">
               {view === "globe" ? "Globe view" : "Map view"}
             </div>

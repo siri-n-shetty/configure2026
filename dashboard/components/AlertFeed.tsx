@@ -42,7 +42,7 @@ const SEV_LABEL: Record<string, string> = {
   unknown: "○ Unknown",
 };
 
-type TabKey = "fleet" | "alerts" | "incidents" | "history" | "docs";
+type TabKey = "fleet" | "alerts" | "history" | "docs";
 type HistoryKind = "received" | "alert" | "context";
 
 const ALL_HISTORY = "__all__";
@@ -115,10 +115,10 @@ function FleetRow({
   return (
     <div
       className={`rounded-lg border py-3 px-4 mb-2 transition-all ${
-        selected 
-          ? "border-blue-500/50 bg-blue-500/10" 
-          : isWarning 
-            ? "border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10" 
+        selected
+          ? "border-blue-500/50 bg-blue-500/10"
+          : isWarning
+            ? "border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10"
             : isUnknown
               ? "border-gray-500/30 bg-gray-500/5 hover:bg-gray-500/10"
               : "border-green-500/20 bg-green-500/5 hover:bg-green-500/8"
@@ -132,14 +132,14 @@ function FleetRow({
       >
         <span className="flex min-w-0 items-center gap-3">
           <span
-            className="h-3 w-3 shrink-0 rounded-full shadow-lg"
-            style={{ background: color, boxShadow: `0 0 8px ${color}60` }}
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ background: color }}
           />
-          <span className="truncate text-sm font-semibold text-[#e6eaf0]">
+          <span className="truncate text-sm font-medium text-[#e6eaf0]">
             {vehicleNumber ? vehicleNameLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber }) : vehicle.vehicle_name}
           </span>
         </span>
-        <span className="shrink-0 font-mono text-base font-bold" style={{ color }}>
+        <span className="shrink-0 font-mono text-sm font-medium" style={{ color }}>
           {(vehicle.engine_temp_c ?? vehicle.temperature_celsius)?.toFixed(1) ?? "—"}°C
         </span>
       </button>
@@ -149,10 +149,10 @@ function FleetRow({
           {vehicleNumber ? "Full ID in details" : `ID: ${vehicle.vehicle_id}`}
         </span>
         <span className="flex shrink-0 items-center gap-3">
-          <span 
+          <span
             className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-              isWarning 
-                ? "bg-amber-500/20 text-amber-400" 
+              isWarning
+                ? "bg-amber-500/20 text-amber-400"
                 : isUnknown
                   ? "bg-gray-500/20 text-gray-400"
                   : "bg-green-500/20 text-green-400"
@@ -189,68 +189,78 @@ function AlertCard({
   const bg = SEVERITY_BG[alert.severity] ?? "bg-gray-500/10 border-gray-500/30";
   const isWarning = alert.severity === "warning";
 
+  // Extract key metrics from the alert
+  const metrics = alert.metrics as Record<string, unknown> | undefined;
+  const metricItems: string[] = [];
+  if (metrics) {
+    if (typeof metrics.speed_kmh === "number") metricItems.push(`Speed: ${metrics.speed_kmh.toFixed(0)} km/h`);
+    if (typeof metrics.engine_temp_c === "number") metricItems.push(`Engine: ${metrics.engine_temp_c.toFixed(1)}°C`);
+    if (typeof metrics.coolant_temp_c === "number") metricItems.push(`Coolant: ${metrics.coolant_temp_c.toFixed(1)}°C`);
+    if (metrics.phone_detected === true) metricItems.push("Phone detected");
+    if (metrics.seatbelt_fastened === false) metricItems.push("Seatbelt unfastened");
+    if (metrics.eyes_closed === true) metricItems.push("Eyes closed");
+    if (typeof metrics.zone_id === "string" && metrics.transition === "enter") metricItems.push(`Entered zone`);
+  }
+
   return (
     <button
       type="button"
       onClick={() => onSelect?.(alert.vehicle_id)}
-      className={`w-full rounded-xl border ${bg} p-4 text-left transition-all hover:scale-[1.01] hover:shadow-lg mb-3`}
+      className={`w-full rounded-lg border ${bg} p-4 text-left transition-colors mb-3`}
       title={`Select ${vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name} · received ID ${alert.vehicle_id}`}
     >
-      {/* Header with status badge */}
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <span 
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-wide ${
-            isWarning 
-              ? "bg-amber-500/25 text-amber-300 border border-amber-500/40" 
-              : "bg-green-500/20 text-green-400 border border-green-500/30"
-          }`}
-        >
-          <span 
-            className="h-2.5 w-2.5 rounded-full animate-pulse" 
-            style={{ background: color, boxShadow: `0 0 10px ${color}` }} 
+      {/* Header row */}
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <div className="flex items-center gap-2">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ background: color }}
           />
-          {SEV_LABEL[alert.severity] ?? alert.severity}
-        </span>
-        <span className="text-right text-xs leading-tight text-[#8b95a3]">
-          <span className="block">Context: {relativeTime(alert.timestamp, now)}</span>
-          <span className="block text-[10px] opacity-70">
-            Telemetry: {relativeTime(alert.updated_at ?? alert.timestamp, now)}
+          <span className="text-sm font-semibold text-[#e6eaf0]">
+            {vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name}
           </span>
+        </div>
+        <span className="text-xs text-[#6b7280]">
+          {relativeTime(alert.timestamp, now)}
         </span>
       </div>
 
-      {/* Vehicle name - larger and more prominent */}
-      <div className="text-lg font-bold text-[#e6eaf0] mb-2">
-        {vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name}
-      </div>
-
-      {/* Context type badge */}
+      {/* Context type */}
       {alert.context_kind && (
-        <div className="flex items-center gap-2 mb-3">
-          <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-medium">
+        <div className="mb-2">
+          <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
             {CONTEXT_KIND_LABEL[alert.context_kind] ?? alert.context_kind.replace(/_/g, " ")}
-          </span>
-          <span className="text-xs text-[#6b7280]">
-            Source: {alert.source_asset_id ?? "Condense simulator"}
           </span>
         </div>
       )}
 
-      {/* Message - more readable */}
-      <p className="text-sm leading-relaxed text-[#c7ced8] border-t border-white/10 pt-3">
-        {alert.message}
-      </p>
+      {/* Why attention - the main message */}
+      <div className="bg-amber-500/10 rounded-lg p-3 mb-2">
+        <div className="text-xs text-amber-400 font-semibold mb-1">Why attention:</div>
+        <p className="text-sm text-[#e6eaf0]">{alert.message}</p>
+      </div>
+
+      {/* Key metrics */}
+      {metricItems.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {metricItems.map((item, i) => (
+            <span key={i} className="px-2 py-1 rounded bg-[#111820] text-xs text-[#c7ced8]">
+              {item}
+            </span>
+          ))}
+        </div>
+      )}
     </button>
   );
 }
 
 function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
   const isWarning = item.severity === "warning";
-  
+
   return (
     <div className={`rounded-lg border p-3 mb-2 ${
-      isWarning 
-        ? "border-amber-500/30 bg-amber-500/5" 
+      isWarning
+        ? "border-amber-500/30 bg-amber-500/5"
         : "border-[#202832] bg-[#111820]"
     }`}>
       <div className="flex items-center justify-between gap-3 mb-2">
@@ -270,7 +280,7 @@ function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm text-[#e6eaf0] font-medium">
           {item.vehicleName && <span className="text-[#8b95a3]">{item.vehicleName} · </span>}
-          {sentenceCase(item.title)}
+          {item.title}
         </span>
         {item.temperature != null && (
           <span className="shrink-0 font-mono text-base font-bold text-[#e6eaf0]">
@@ -329,18 +339,12 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
       kind: "received",
       badge: "Received telemetry",
       title: "Engine temperature reading",
-      facts: [
-        sample.speed_kmh != null
-          ? { label: "Speed", value: `${Math.round(sample.speed_kmh)} km/h` }
-          : null,
-        sample.fuel_level_pct != null
-          ? { label: "Fuel", value: `${Math.round(sample.fuel_level_pct)}%` }
-          : null,
-        sample.ignition
-          ? { label: "Ignition", value: sentenceCase(sample.ignition) }
-          : null,
-      ].filter((fact): fact is HistoryFact => fact != null),
       detail: "Telematics persisted to the audit trail",
+      facts: [
+        sample.speed_kmh != null ? { label: "Speed", value: `${Math.round(sample.speed_kmh)} km/h` } : null,
+        sample.fuel_level_pct != null ? { label: "Fuel", value: `${Math.round(sample.fuel_level_pct)}%` } : null,
+        sample.ignition ? { label: "Ignition", value: String(sample.ignition) } : null,
+      ].filter((fact): fact is HistoryFact => fact != null),
       severity: sample.severity,
       temperature: temp,
     };
@@ -353,7 +357,7 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
       kind: "alert",
       badge: "Context warning",
       title: CONTEXT_KIND_LABEL[alert.context_kind ?? ""] ?? "Context observation",
-      detail: cleanHistoryMessage(alert.message) || "Received context observation",
+      detail: cleanHistoryMessage(alert.message, alert.source_asset_id) || "Received context observation",
       source: alert.source_asset_id || undefined,
       severity: alert.severity,
     };
@@ -372,7 +376,7 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
       signals: (contextReasons(context.context_kind, context.metrics ?? {}) ?? [])
         .map((reason) => cleanHistoryMessage(reason, context.source_asset_id))
         .filter(Boolean),
-      source: context.source_asset_id,
+      source: context.source_asset_id || undefined,
       severity: isAttention(context) ? "warning" : "normal",
     };
   }
@@ -410,8 +414,9 @@ export default function AlertFeed({
   const lastSelectedRef = useRef(selectedVehicleId);
   // A replay frame supplies its own clock; live mode follows the wall clock.
   const now = clock ?? localNow;
-  const vehicleNumbers: VehicleNumbers = buildVehicleNumbers(
-    vehicles.map((v) => v.vehicle_id),
+  const vehicleNumbers = useMemo<VehicleNumbers>(
+    () => buildVehicleNumbers(vehicles.map((v) => v.vehicle_id)),
+    [vehicles],
   );
   const prevScrollRef = useRef({
     tab: "",
@@ -509,7 +514,6 @@ export default function AlertFeed({
   }> = [
     { key: "fleet", label: "Fleet", count: vehicles.length },
     { key: "alerts", label: "Alerts", count: liveAlerts.length },
-    { key: "incidents", label: "Incidents" },
     { key: "history", label: "History" },
     { key: "docs", label: "Docs" },
   ];
@@ -523,8 +527,8 @@ export default function AlertFeed({
             key={item.key}
             onClick={() => setTab(item.key)}
             className={`relative min-w-0 flex-1 py-3.5 text-sm font-medium transition-all ${
-              tab === item.key 
-                ? "text-white bg-[#111820]" 
+              tab === item.key
+                ? "text-white bg-[#111820]"
                 : "text-[#6b7280] hover:text-[#c7ced8] hover:bg-[#111820]/50"
             }`}
             title={item.label}
@@ -583,7 +587,7 @@ export default function AlertFeed({
           <>
             <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-4 py-3 mb-4">
               <p className="text-sm text-blue-300">
-                <span className="font-semibold">Live Alerts</span> — Warnings from received datastream fields. 
+                <span className="font-semibold">Live Alerts</span> — Warnings from received datastream fields.
                 Nominal and superseded observations are in History.
               </p>
             </div>
@@ -606,27 +610,11 @@ export default function AlertFeed({
           </>
         )}
 
-        {tab === "incidents" && (
-          <div className="rounded-md border ui-hairline p-3 text-xs leading-relaxed ui-muted">
-            <div className="ui-kicker mb-2">No inferred incidents</div>
-            <p>
-              The received datastream contains no cargo temperature, setpoint,
-              door state or refrigeration state, so this dashboard does not
-              create cargo incidents or compliance evidence.
-            </p>
-            <p className="mt-2">
-              Generated outputs from the deployed processor v6 remain available
-              for the original exercise but are intentionally not consumed here.
-              Context warnings are shown in Alerts and retained in History.
-            </p>
-          </div>
-        )}
-
         {tab === "history" && (
           <>
             <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-1 border-b ui-hairline bg-[#0d1218] px-3 py-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#c7ced8]">Audit trail</span>
+                <span className="ui-kicker">Audit trail</span>
                 <button
                   type="button"
                   disabled={!historyVehicleId || historyVehicleId === ALL_HISTORY}
