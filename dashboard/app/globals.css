@@ -14,8 +14,19 @@
   --text: #e6eaf0;
   --muted: #8b95a3;
   --subtle: #5f6a78;
-  --warning: #d4a72c;
-  --normal: #4f9e78;
+  
+  /* Status colors - brighter and more visible */
+  --warning: #f59e0b;
+  --warning-bg: rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(245, 158, 11, 0.4);
+  --danger: #ef4444;
+  --danger-bg: rgba(239, 68, 68, 0.12);
+  --danger-border: rgba(239, 68, 68, 0.4);
+  --normal: #22c55e;
+  --normal-bg: rgba(34, 197, 94, 0.08);
+  --normal-border: rgba(34, 197, 94, 0.3);
+  --stale: #6b7280;
+  --stale-bg: rgba(107, 114, 128, 0.1);
 }
 
 html,
@@ -68,10 +79,11 @@ body {
 }
 
 .ui-kicker {
-  font-size: 10px;
-  letter-spacing: 0.14em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--subtle);
+  color: var(--muted);
 }
 
 .ui-muted {
@@ -80,6 +92,59 @@ body {
 
 .ui-hairline {
   border-color: var(--line-soft);
+}
+
+/* Status badge styles */
+.status-warning {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+}
+
+.status-danger {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+}
+
+.status-normal {
+  background: var(--normal-bg);
+  border: 1px solid var(--normal-border);
+  color: var(--normal);
+}
+
+.status-stale {
+  background: var(--stale-bg);
+  border: 1px solid rgba(107, 114, 128, 0.3);
+  color: var(--stale);
+}
+
+/* Alert card styles */
+.alert-card {
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 0.75rem;
+  transition: all 150ms ease;
+}
+
+.alert-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.alert-card-warning {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+}
+
+.alert-card-danger {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+}
+
+.alert-card-normal {
+  background: var(--normal-bg);
+  border: 1px solid var(--normal-border);
 }
 
 ::-webkit-scrollbar {
