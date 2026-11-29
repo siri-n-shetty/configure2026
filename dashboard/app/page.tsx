@@ -10,6 +10,7 @@ import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
 import { canShowAllNormal } from "../lib/status";
+import { cargoLabel } from "../lib/labels";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
 import type { MapView } from "../lib/mapView";
@@ -362,7 +363,7 @@ function SelectedVehiclePanel({
         </button>
       </div>
       <div className="mt-1 text-[11px] capitalize text-gray-500">
-        {vehicle.cargo_type?.replace(/_/g, " ")}
+        {cargoLabel(vehicle.cargo_type)}
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-y-2">

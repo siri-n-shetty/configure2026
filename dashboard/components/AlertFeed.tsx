@@ -21,6 +21,7 @@ import {
   type ContextMap,
   type ContextsByVehicle,
 } from "../lib/context";
+import { cargoLabel } from "../lib/labels";
 
 const SEVERITY_COLOR: Record<string, string> = {
   normal: "#22c55e",
@@ -282,7 +283,7 @@ function FleetRow({
 
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-gray-700/60 pt-2 text-[10px]">
         <span className="truncate text-gray-500">
-          {vehicle.vehicle_id} · {vehicle.cargo_type?.replace(/_/g, " ")}
+          {vehicle.vehicle_id} · {cargoLabel(vehicle.cargo_type)}
         </span>
         <span className="flex shrink-0 items-center gap-2">
           <span className="capitalize" style={{ color }}>
@@ -328,7 +329,7 @@ function AlertCard({
       </div>
 
       <div className="text-sm font-semibold">{alert.vehicle_name}</div>
-      <div className="text-xs text-gray-400">{alert.cargo_type?.replace(/_/g, " ")}</div>
+      <div className="text-xs text-gray-400">{cargoLabel(alert.cargo_type)}</div>
 
       {alert.context_kind && (
         <div className="text-[10px] text-cyan-300">
@@ -399,7 +400,7 @@ function IncidentCard({
           </div>
           <div className="text-sm font-bold">{incident.vehicle_name}</div>
           <div className="text-xs text-gray-400 mt-0.5">
-            {incident.cargo_type?.replace(/_/g, " ")}
+            {cargoLabel(incident.cargo_type)}
           </div>
         </div>
         <span
@@ -549,7 +550,7 @@ function ComplianceCard({ doc }: { doc: ComplianceDoc }) {
 
       <div className="text-sm font-semibold">{doc.vehicle_name}</div>
       <div className="text-xs text-gray-400">
-        {doc.incident_type?.replace(/_/g, " ") ?? doc.cargo_type?.replace(/_/g, " ")}
+        {doc.incident_type?.replace(/_/g, " ") ?? cargoLabel(doc.cargo_type)}
       </div>
       <div className="text-xs text-gray-300">
         Suspected cause:{" "}
@@ -781,7 +782,7 @@ function printVehicleReport(
         </div>
         <table><tbody>
           <tr><td>Type</td><td>${inc.excursion_type ? inc.excursion_type.charAt(0).toUpperCase() + inc.excursion_type.slice(1) + " excursion" : "Pre-breach warning"}</td></tr>
-          <tr><td>Cargo</td><td>${(inc.cargo_type ?? "").replace(/_/g, " ")}</td></tr>
+          <tr><td>Cargo</td><td>${cargoLabel(inc.cargo_type)}</td></tr>
           <tr><td>Started</td><td>${inc.breach_start ?? inc.start_time ?? "—"}</td></tr>
           ${isResolved ? `<tr><td>Ended</td><td>${inc.end_time ?? "—"}</td></tr>` : ""}
           <tr><td>Duration</td><td>${durationMin ? durationMin + " min" : isResolved ? "—" : "ongoing"}</td></tr>
