@@ -54,12 +54,12 @@ SQLite audit state → SSE + REST → Next.js dashboard
 
 ## What the demo shows
 
-The Data Simulator produces the official five-vehicle fleet (default IDs `20101090`–`20101094`) and four independent simulator streams. The context transform joins each stream to a fleet slot by the trailing number in its source asset ID; the original asset ID stays visible, and the UI states that this is an index mapping for the demo, not a claim that the streams describe the same physical vehicle.
+The current generator emits five vehicles, but the application has no fixed fleet-count ceiling. Context processing discovers incoming IDs from temperature telemetry; configured IDs are seeds. Matching reported IDs take precedence, while unrelated assets use a labelled demo index association. The source asset ID stays visible, and no shared physical identity is claimed. A generator must emit additional vehicles before they can appear.
 
 - **Live telemetry** — engine temperature is the received `engineTemp` field. It is never presented as a cargo sensor. Speed, RPM, fuel, ignition, tyre pressures and observed GPS are displayed only when they are received.
 - **Warnings** — vehicle-health, driver-behaviour and geofence context raise a yellow attention state only when a published rule threshold is crossed. Logistics is informational and always green. `live` describes freshness, not safety certification.
 - **Events** — Alerts is a live-only operations feed of fresh warning observations. Recovery, nominal, stale and superseded observations remain in History. No cargo breach, incident or compliance evidence is inferred from received fields.
-- **History** — a durable SQLite audit trail of received telemetry and context events. Stale-vehicle cleanup removes only the live vehicle row; audit and chart history survive refresh and restart.
+- **History** — a durable SQLite audit trail of received telemetry and context events. Stale trucks remain Unknown rather than being removed; audit and chart history survive refresh and restart.
 
 ### Dashboard views
 
@@ -169,7 +169,7 @@ Use **one API replica and one context-transform replica**. Keep the SQLite state
 | `SIM_SEED` | — | Optional deterministic simulator seed |
 | `ACTIVE_VEHICLE_IDS` | `20101090,…,20101094` | Fleet slots used for the context index mapping |
 | `CONTEXT_GROUP_ID` | `git-configure_condense-context-v7` | v7 consumer group (do not reuse v6) |
-| `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` | v7 observed-zone summary state (persistent disk) |
+| `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` | Local summary/discovery cache, recoverable from retained Kafka checkpoints |
 | `API_STATE_DB` | `api/coldchain_api.sqlite3` | API durable state |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | API URL for dashboard |
 
@@ -201,6 +201,12 @@ Use **one API replica and one context-transform replica**. Keep the SQLite state
 ---
 
 ## Checks
+
+See [Received-data-only operations](docs/operations.md) for current warning
+semantics, stable API groups, retained stale records and context checkpoint
+recovery. No additional Kafka topic or Condense persistent volume is required;
+Kafka retention/availability still bounds recovery. Long-term API audit history
+requires durable hosting/backup of its SQLite database.
 
 From the repository root:
 

@@ -4,14 +4,14 @@ This module is deliberately separate from coldchain.py (v6). It turns the four
 Condense Data Simulator streams into tagged context events without changing the
 temperature rules, and it never publishes planned routes, stops or depots.
 
-Asset join is a transparent index mapping: the trailing number in each
-simulator asset id is mapped onto the five active fleet ids. The original
-asset id is preserved in every event so the demo never claims the streams came
-from the same physical vehicle. No physical identity or synthetic value is
-asserted.
+Vehicle IDs are discovered from telemetry, or supplied explicitly. Matching
+IDs are associated directly; unrelated simulator assets use a labelled demo
+index association only. The original asset ID is always preserved. These demo
+associations are NOT evidence of a shared physical vehicle or breach cause.
 """
 
 import os
+import time
 import signal
 import tempfile
 from pathlib import Path
@@ -25,13 +25,7 @@ import re
 from datetime import datetime, timezone
 
 CONTEXT_SOURCE = "coldchain-context-v7"
-DEFAULT_ACTIVE_IDS = (
-    "20101090",
-    "20101091",
-    "20101092",
-    "20101093",
-    "20101094",
-)
+DEFAULT_ACTIVE_IDS = ()  # no fixed fleet or vehicle-count ceiling
 SOURCES = {
     "vehicle-health": "vehicle-health",
     "driver-behavior": "driver-behavior",
@@ -71,9 +65,11 @@ def normalize_timestamp(value) -> tuple[str, float]:
 def map_vehicle_id(asset_id, active_ids=DEFAULT_ACTIVE_IDS):
     """Deterministically map a simulator asset id onto an active fleet id."""
     ids = list(active_ids)
-    if not ids:
-        raise ValueError("No active vehicle ids configured")
-    text = str(asset_id or "")
+    text = str(asset_id or "").strip()
+    if not text:
+        raise ValueError("Missing asset id")
+    if not ids or text in ids:
+        return text
     match = re.search(r"(\d+)$", text)
     if match:
         index = (int(match.group(1)) - 1) % len(ids)
@@ -259,19 +255,41 @@ class ContextRules:
     """Stateful, side-effect-free mapping from raw context payloads to alerts."""
 
     def __init__(self, active_ids=DEFAULT_ACTIVE_IDS):
-        self.active_ids = list(active_ids)
+        self.active_ids = list(dict.fromkeys(str(vid).strip() for vid in active_ids if str(vid).strip()))
         self.state = {}
+
+    def observe_fleet(self, raw):
+        """Learn every ID from input telemetry; context never invents a fleet."""
+        if not isinstance(raw, dict):
+            return
+        ids = raw.get("fleet_ids")
+        if not isinstance(ids, list):
+            ids = []
+        vid = raw.get("vehicle_id", raw.get("vehicleId"))
+        candidates = [*ids, vid]
+        known = list(dict.fromkeys([*self.active_ids, *self.state.get("discovered_vehicle_ids", [])]))
+        for candidate in candidates:
+            if candidate is None or isinstance(candidate, bool):
+                continue
+            identity = str(candidate).strip()
+            if identity and identity not in known:
+                known.append(identity)
+        self.active_ids = sorted(known)
+        self.state["discovered_vehicle_ids"] = self.active_ids
 
     def process(self, source, raw):
         if source not in SOURCES:
             raise ValueError(f"Unsupported context source: {source}")
         if not isinstance(raw, dict):
             raise ValueError("Expected JSON object")
-        asset_id = raw.get("asset_id") or raw.get("device_id")
+        asset_id = raw.get("asset_id") or raw.get("device_id") or raw.get("vehicle_id") or raw.get("vehicleId")
         if not asset_id:
             raise ValueError("Missing asset id")
+        asset_id = str(asset_id).strip()
         timestamp, seconds = normalize_timestamp(raw.get("timestamp"))
-        vehicle_id = map_vehicle_id(asset_id, self.active_ids)
+        reported_id = str(raw.get("vehicle_id", raw.get("vehicleId", ""))).strip()
+        direct_match = reported_id in self.active_ids or asset_id in self.active_ids
+        vehicle_id = reported_id if reported_id in self.active_ids else map_vehicle_id(asset_id, self.active_ids)
         key = f"summary:{source}:{vehicle_id}"
 
         if source == "vehicle-health":
@@ -296,6 +314,15 @@ class ContextRules:
             source, raw, asset_id, timestamp, seconds, vehicle_id,
             metrics, message, severity,
         )
+        method = ("matching_vehicle_id" if direct_match else
+                  "synthetic_stream_index" if self.active_ids else "unassociated_source_asset")
+        association = {
+            "correlation_method": method,
+            "correlation_slot_count": len(self.active_ids),
+            "correlation_slot": self.active_ids.index(vehicle_id) + 1 if vehicle_id in self.active_ids else None,
+        }
+        event.update(association)
+        event["context"].update(association)
         return [json.loads(json.dumps(event, allow_nan=False))]
 
 
@@ -330,6 +357,38 @@ def save_state(path, state):
             os.unlink(temp_name)
 
 
+def restore_context_checkpoints(state, reader, topic, partition_type, timeout=120):
+    """Recover the latest committed context state from a retained topic snapshot."""
+    partitions = reader.partitions_for_topic(topic)
+    if partitions is None:
+        raise RuntimeError(f"Context checkpoint topic unavailable: {topic}")
+    assignments = [partition_type(topic, partition) for partition in sorted(partitions)]
+    if not assignments:
+        return state
+    starts, ends = reader.beginning_offsets(assignments), reader.end_offsets(assignments)
+    reader.assign(assignments)
+    for partition in assignments:
+        reader.seek(partition, starts[partition])
+    latest = None
+    deadline = time.monotonic() + timeout
+    while any(reader.position(partition) < ends[partition] for partition in assignments):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Context checkpoint restoration timed out; input not started")
+        for partition, messages in reader.poll(timeout_ms=1000, max_records=500).items():
+            for message in messages:
+                if message.offset >= ends[partition]:
+                    continue
+                payload = json.loads(message.value.decode())
+                if not isinstance(payload, dict) or payload.get("event_type") != "context_checkpoint" or payload.get("source") != CONTEXT_SOURCE:
+                    continue
+                checkpoint = payload.get("state")
+                if not isinstance(checkpoint, dict):
+                    raise ValueError("Invalid context checkpoint state")
+                if latest is None or checkpoint.get("_revision", 0) > latest.get("_revision", 0):
+                    latest = checkpoint
+    return latest if latest and latest.get("_revision", 0) > state.get("_revision", 0) else state
+
+
 def main():
     missing = [name for name in REQUIRED_ENV if not os.getenv(name)]
     if missing:
@@ -357,15 +416,26 @@ def main():
 
     rules = ContextRules(active_ids)
     rules.state = load_state(state_file)
+    alerts_topic = f"{prefix}cold-chain.alerts"
+    from kafka import TopicPartition
+    reader = KafkaConsumer(**config, group_id=None, enable_auto_commit=False, auto_offset_reset="earliest")
+    log("restoring retained context checkpoints before consuming input")
+    try:
+        rules.state = restore_context_checkpoints(rules.state, reader, alerts_topic, TopicPartition,
+            timeout=float(os.getenv("CHECKPOINT_RESTORE_TIMEOUT_SECONDS", "120")))
+    finally:
+        reader.close()
+    rules.observe_fleet({})  # restore discovered IDs; configured IDs are seeds, not a cap
+    fleet_topic = f"{prefix}cold-chain.temperature"
     consumer = KafkaConsumer(
         *[f"{prefix}cold-chain.{suffix}" for suffix in RAW_SUFFIXES],
+        fleet_topic,
         **config,
         group_id=group_id,
         auto_offset_reset=offset_reset,
         enable_auto_commit=False,
     )
     producer = KafkaProducer(**config)
-    alerts_topic = f"{prefix}cold-chain.alerts"
     running = True
     processed = 0
     try:
@@ -393,13 +463,20 @@ def main():
                     source = message.topic.rsplit("-raw", 1)[0].rsplit(".", 1)[-1]
                     try:
                         raw = json.loads(message.value.decode())
-                        events = rules.process(source, raw)
+                        if message.topic == fleet_topic:
+                            rules.observe_fleet(raw)
+                            events = []
+                        else:
+                            events = rules.process(source, raw)
                         for event in events:
                             producer.send(
                                 alerts_topic,
                                 key=event["vehicle_id"].encode(),
                                 value=json.dumps(event, allow_nan=False).encode(),
                             ).get(timeout=30)
+                        rules.state["_revision"] = rules.state.get("_revision", 0) + 1
+                        checkpoint = {"event_type": "context_checkpoint", "source": CONTEXT_SOURCE, "state": rules.state}
+                        producer.send(alerts_topic, key=b"context-checkpoint", value=json.dumps(checkpoint, allow_nan=False).encode()).get(timeout=30)
                         save_state(state_file, rules.state)
                         consumer.commit()
                     except (ValueError, UnicodeDecodeError, KeyError, TypeError) as exc:

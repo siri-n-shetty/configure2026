@@ -18,9 +18,22 @@ export function isLiveAlert(
     vehicle &&
       LIVE_ALERT_SEVERITIES.has(alert.severity) &&
       vehicle.severity === alert.severity &&
-      isFresh(alert.timestamp, now) &&
       isFresh(vehicle.last_updated, now),
   );
+}
+
+export function mergeLatest<T>(existing: T[], incoming: T[], identity: (item: T) => string,
+  timestamp: (item: T) => string | null | undefined, rank: (item: T) => number = () => 0): T[] {
+  const rows = new Map(existing.map((item) => [identity(item), item]));
+  for (const item of incoming) {
+    const previous = rows.get(identity(item));
+    const nextTime = Date.parse(timestamp(item) ?? "") || 0;
+    const previousTime = previous ? Date.parse(timestamp(previous) ?? "") || 0 : -1;
+    if (!previous || nextTime > previousTime || (nextTime === previousTime && rank(item) >= rank(previous))) {
+      rows.set(identity(item), item);
+    }
+  }
+  return [...rows.values()];
 }
 
 export function canShowAllNormal(

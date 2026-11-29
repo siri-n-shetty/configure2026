@@ -8,7 +8,7 @@ import type {
   Vehicle,
   VehicleContext,
 } from "../app/page";
-import { isLiveAlert } from "../lib/status";
+import { receivedWarnings } from "../lib/received";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
@@ -159,7 +159,11 @@ function AlertCard({
           <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
           {SEV_LABEL[alert.severity] ?? alert.severity}
         </span>
-        <span className="text-[10px] ui-muted">{relativeTime(alert.timestamp)}</span>
+        <span className="text-right text-[10px] leading-tight ui-muted">
+          context {relativeTime(alert.timestamp)}
+          <br />
+          telemetry {relativeTime(alert.updated_at ?? alert.timestamp)}
+        </span>
       </div>
 
       <div className="mt-1.5 text-xs font-medium text-[#e6eaf0]">{alert.vehicle_name}</div>
@@ -320,20 +324,7 @@ export default function AlertFeed({
 
   // Alerts is a live-only operations feed: fresh warnings computed from
   // received context fields. Nominal and superseded observations stay in History.
-  const liveAlerts = alerts
-    .filter(
-      (a) =>
-        a.source === "coldchain-context-v7" &&
-        isLiveAlert(
-          a,
-          vehicles.find((v) => v.vehicle_id === a.vehicle_id),
-          now,
-        ),
-    )
-    .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
-    .filter(
-      (a, i, arr) => arr.findIndex((other) => other.vehicle_id === a.vehicle_id) === i,
-    );
+  const liveAlerts = receivedWarnings(vehicles, contexts, now);
 
   const historyItems = useMemo<HistoryItem[]>(() => {
     if (!historyVehicleId) return [];

@@ -25,12 +25,12 @@ test("stale, missing, future, disconnected and empty fleets never report all nom
   assert.equal(canShowAllNormal([], true, now), false);
   for (const value of [null, "invalid", new Date(now + 60_000).toISOString()]) assert.equal(isFresh(value, now), false);
 });
-
-test("only current fresh warning observations stay in the live feed", () => {
+test("warnings use fresh current observations, not the original notification age", () => {
   const alert = (severity, age = 0) => ({ severity, timestamp: new Date(now - age).toISOString() });
   assert.equal(isLiveAlert(alert("warning"), vehicle("warning"), now), true);
   assert.equal(isLiveAlert(alert("warning"), undefined, now), false);
-  assert.equal(isLiveAlert(alert("warning", 46_000), vehicle("warning"), now), false);
+  assert.equal(isLiveAlert(alert("warning", 180_000), vehicle("warning"), now), true);
+  assert.equal(isLiveAlert(alert("warning"), vehicle("warning", 46_000), now), false);
   assert.equal(isLiveAlert(alert("warning"), vehicle("normal"), now), false);
   for (const severity of ["normal", "unknown"]) {
     assert.equal(isLiveAlert(alert(severity), vehicle(severity), now), false);

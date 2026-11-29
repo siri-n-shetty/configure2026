@@ -9,11 +9,11 @@ import json
 import os
 import signal
 
-from kafka import KafkaConsumer, KafkaProducer
+from kafka import KafkaConsumer, KafkaProducer, TopicPartition
 try:
-    from .coldchain import Engine
+    from .coldchain import Engine, restore_kafka_checkpoints
 except ImportError:  # standalone application_main.py with sibling module
-    from coldchain import Engine
+    from coldchain import Engine, restore_kafka_checkpoints
 
 
 REQUIRED_ENV = ("KAFKA_BOOTSTRAP_SERVERS", "KAFKA_USERNAME", "KAFKA_PASSWORD")
@@ -24,6 +24,7 @@ def log(message):
 
 
 def main():
+    log("starting application; checking configuration")
     missing = [name for name in REQUIRED_ENV if not os.getenv(name)]
     if missing:
         raise RuntimeError(
@@ -49,6 +50,16 @@ def main():
     )
 
     engine = Engine(state_db)
+    log("restoring retained Kafka checkpoints before consuming input")
+    reader = KafkaConsumer(**config, group_id=None, enable_auto_commit=False, auto_offset_reset="earliest")
+    try:
+        restored = restore_kafka_checkpoints(
+            engine, reader, f"{prefix}cold-chain.telemetry", TopicPartition,
+            timeout=float(os.getenv("CHECKPOINT_RESTORE_TIMEOUT_SECONDS", "120")),
+        )
+        log(f"restored {restored} vehicle checkpoints (recovery depends on topic retention)")
+    finally:
+        reader.close()
     consumer = KafkaConsumer(
         f"{prefix}cold-chain.temperature",
         **config,

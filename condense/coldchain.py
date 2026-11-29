@@ -1,7 +1,8 @@
 """Shared event-time cold-chain rules. No Kafka or Condense SDK dependency.
 
-SQLite persists keyed state and a transactional output outbox. Deploy one
-processor instance with a persistent disk; this is not distributed state.
+SQLite is the local state/outbox cache. Telemetry carries recovery checkpoints
+that runners restore from Kafka on startup. Recovery is bounded by Kafka topic
+retention and requires one processor replica; this is not distributed state.
 """
 
 import hashlib
@@ -19,6 +20,7 @@ STALE_SECONDS = 45
 RECOVERY_SECONDS = 30
 RECOVERY_MARGIN_C = 0.2
 PREDICTION_HORIZON_MINUTES = 10
+STREAM_TRANSITION_LIMIT = 128  # transport/checkpoint bound, not a fleet limit
 
 
 def iso(seconds):
@@ -144,6 +146,33 @@ class Engine:
         with self.db:
             self.db.execute("DELETE FROM outbox WHERE event_id=?", (event_id,))
 
+    def restore_checkpoint(self, telemetry):
+        """Restore the latest retained state and replayable outputs after disk loss.
+
+        A checkpoint is published before alert/evidence delivery. Carry those
+        outputs with it so an interrupted delivery can be retried with stable IDs.
+        The API deduplicates replay; this provides at-least-once, not exactly-once.
+        """
+        checkpoint = telemetry.get("_checkpoint")
+        if not isinstance(checkpoint, dict) or checkpoint.get("version") != 1:
+            return False
+        if telemetry.get("rule_version") != RULE_VERSION:
+            return False
+        vid = str(telemetry["vehicle_id"])
+        state = dict(checkpoint["state"])
+        ts = event_seconds(telemetry["timestamp"])
+        if state.get("last_ts") != ts:
+            raise ValueError("Checkpoint timestamp mismatch")
+        if self._state(vid)["last_ts"] >= ts:
+            return False
+        incident = telemetry.get("incident")
+        state["incident"] = incident if incident and incident.get("status") == "open" else None
+        outputs = {"telemetry": telemetry, "alert": checkpoint.get("alert"), "evidence": checkpoint.get("evidence")}
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO states VALUES (?,?)", (vid, json.dumps(state)))
+            self.db.execute("INSERT OR REPLACE INTO outbox VALUES (?,?)", (f"{vid}:{telemetry['event_id']}", json.dumps(outputs)))
+        return True
+
     def update_sensor(self, vid, timestamp, field, value):
         if field not in ("door_state", "gps"):
             raise ValueError("Unsupported sensor")
@@ -253,6 +282,8 @@ class Engine:
                     "message": f"{severity.replace('_', ' ')} — {temp:.1f}°C; cause: {cause.replace('_', ' ')}",
                 }
                 incident["events"].append(alert)
+                incident["event_count"] = incident.get("event_count", len(incident["events"]) - 1) + 1
+                incident["events"] = incident["events"][-STREAM_TRANSITION_LIMIT:]
             if severity == "normal":
                 incident.update(status="resolved", end_time=msg["timestamp"])
                 if incident["excursion_type"]:
@@ -267,6 +298,9 @@ class Engine:
                         "peak_temperature": incident["min_temperature"] if kind == "cold" else incident["max_temperature"],
                         "cause": incident["cause"], "regulatory_risk": "UNASSESSED",
                         "setpoint_celsius": msg["setpoint_celsius"], "rule_version": RULE_VERSION,
+                        "min_allowed_celsius": incident["min_allowed_celsius"],
+                        "max_allowed_celsius": incident["max_allowed_celsius"],
+                        "document_status": "final", "incident_status": "resolved", "report_source": "processor",
                         "simulated": incident["simulated"], "latitude": msg["latitude"], "longitude": msg["longitude"],
                     }
         telemetry = {
@@ -280,7 +314,51 @@ class Engine:
         recent_ids = [*state.get("recent_event_ids", []), msg["event_id"]][-1000:]
         state.update(last_ts=ts, history=history, recent_event_ids=recent_ids,
                      incident=incident if severity != "normal" else None)
+        telemetry["_checkpoint"] = {
+            "version": 1,
+            # The incident is already present in telemetry; don't duplicate its
+            # full event timeline in the state checkpoint.
+            "state": {key: value for key, value in state.items() if key != "incident"},
+            "alert": alert, "evidence": evidence,
+        }
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO states VALUES (?,?)", (vid, json.dumps(state)))
             self.db.execute("INSERT OR REPLACE INTO outbox VALUES (?,?)", (f"{vid}:{msg['event_id']}", json.dumps(outputs)))
         return outputs
+
+
+def restore_kafka_checkpoints(engine, reader, topic, partition_type, timeout=120):
+    """Replay a fixed retained-topic snapshot, without joining/committing a group.
+
+    `reader` is a kafka-python consumer. Only each vehicle's newest checkpoint
+    is restored, avoiding replaying every historical output on each startup.
+    Fail closed if restoration times out; do not process input with partial state.
+    """
+    partitions = reader.partitions_for_topic(topic)
+    if partitions is None:
+        raise RuntimeError(f"Checkpoint topic unavailable: {topic}")
+    assignments = [partition_type(topic, partition) for partition in sorted(partitions)]
+    if not assignments:
+        return 0
+    starts, ends = reader.beginning_offsets(assignments), reader.end_offsets(assignments)
+    reader.assign(assignments)
+    for partition in assignments:
+        reader.seek(partition, starts[partition])
+    latest = {}
+    deadline = time.monotonic() + timeout
+    while any(reader.position(partition) < ends[partition] for partition in assignments):
+        if time.monotonic() > deadline:
+            raise RuntimeError("Kafka checkpoint restoration timed out; input consumption not started")
+        for partition, messages in reader.poll(timeout_ms=1000, max_records=500).items():
+            for message in messages:
+                if message.offset >= ends[partition]:
+                    continue
+                telemetry = json.loads(message.value.decode())
+                if not isinstance(telemetry, dict) or not isinstance(telemetry.get("_checkpoint"), dict):
+                    continue
+                if telemetry.get("rule_version") != RULE_VERSION:
+                    continue
+                vid = str(telemetry["vehicle_id"])
+                if vid not in latest or event_seconds(telemetry["timestamp"]) > event_seconds(latest[vid]["timestamp"]):
+                    latest[vid] = telemetry
+    return sum(engine.restore_checkpoint(telemetry) for telemetry in latest.values())

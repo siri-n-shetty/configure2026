@@ -11,7 +11,6 @@ import {
   contextNominalNote,
   contextReasons,
   isAttention,
-  simulatorSlot,
 } from "../lib/context";
 
 interface Props {
@@ -204,17 +203,17 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 Why the source IDs differ
               </summary>
               <p className="mt-1.5 text-[10px] leading-relaxed ui-muted">
-                Each Condense simulator stream has its own asset pool. The trailing number is
-                mapped onto the five-vehicle demo fleet:{" "}
+                Each Condense simulator stream has its own asset pool. Fleet IDs are
+                learned from telemetry, with no fixed vehicle-count limit:{" "}
                 {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind])
                   .map((kind) => {
                     const asset = contexts[kind].source_asset_id;
-                    const slot = simulatorSlot(asset);
+                    const slot = contexts[kind].correlation_slot;
                     return slot == null ? asset : `${asset} → slot ${slot}`;
                   })
                   .join(" · ")}
-                . All are shown under {v.vehicle_name}; they are index-mapped simulator
-                assets, not one physical vehicle.
+                . A matching reported vehicle ID is used when available. Index-mapped
+                simulator assets are demo associations, not proof of one physical vehicle.
               </p>
             </details>
             <div className="space-y-2">
@@ -268,7 +267,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                       </div>
                     </details>
                     <div className="mt-1.5 text-[10px] text-[#5f6a78]">
-                      {contextMappingLine(item.source_asset_id, v.vehicle_name)}
+                      {contextMappingLine(item.source_asset_id, v.vehicle_name, item)}
                     </div>
                   </div>
                 );

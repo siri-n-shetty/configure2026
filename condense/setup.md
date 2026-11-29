@@ -19,10 +19,11 @@ Bundle these files in the application:
 - `coldchain.py` (shared pure-Python rules)
 - `requirements.txt` (`kafka-python` dependency)
 
-Use the platform's supported application publishing/deployment flow. Configure
-one replica and a persistent writable disk for `PROCESSOR_STATE_DB`. Confirm
-how Condense mounts that disk before relying on restart persistence. A local
-SQLite database does not survive replacement of an ephemeral container disk.
+Use the platform's supported application publishing/deployment flow with one
+replica. `PROCESSOR_STATE_DB` is a writable local cache. Updated runners recover
+from checkpoints in the existing telemetry topic after container replacement;
+no persistent mount is required. Recovery depends on checkpoint retention and
+Kafka availability. See `docs/operations.md` for the upgrade sequence and limits.
 
 ## Kafka topics
 
@@ -54,7 +55,7 @@ temperature and the configured temperature bounds are demo-only.
 | `KAFKA_PASSWORD` | Secret entered only in platform configuration |
 | `KAFKA_SECURITY_PROTOCOL` | Protocol from organisers; current project default `SASL_PLAINTEXT` |
 | `TEAM_PREFIX` | Assigned prefix, currently `git-configure_` |
-| `PROCESSOR_STATE_DB` | Absolute path on a persistent writable volume |
+| `PROCESSOR_STATE_DB` | Writable local cache path; no persistent volume required for checkpoint recovery |
 | `PROCESSOR_GROUP_ID` | Optional override; defaults to `git-configure_condense-processor-v2` |
 | `KAFKA_AUTO_OFFSET_RESET` | Optional override; defaults to `latest` |
 | `API_STATE_DB` | Backend database path on a persistent writable volume |
@@ -75,10 +76,12 @@ supports projections. An actual excursion recovers only after 30 seconds of
 contiguous fresh measurements inside hysteresis margins. Original hot/cold/mixed
 type, extrema and suspected cause persist until resolution.
 
-SQLite commits processor state and an output outbox together. Outputs are sent
-before input offsets are committed. On restart pending outputs replay with
-stable IDs. The backend deduplicates and persists these IDs, temperature history
-and incident snapshots. No separate incident topic is necessary.
+SQLite commits processor state and an output outbox together. Telemetry carries
+recovery checkpoints before transitions/evidence are delivered. Runners restore
+the latest retained checkpoints before consuming input, and replay pending
+outputs with stable IDs. The backend deduplicates and persists history/reports.
+No separate state or incident topic is necessary. The stable API group resumes
+committed offsets; stale vehicle rows and their history are retained.
 
 ## Upgrade and verify
 

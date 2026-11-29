@@ -6,16 +6,18 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from condense.coldchain import Engine, iso, normalize, trend
+from condense.coldchain import Engine, iso, normalize, trend, restore_kafka_checkpoints
 from condense.context import (
     CONTEXT_SOURCE,
     DEFAULT_ACTIVE_IDS,
     ContextRules,
     map_vehicle_id,
+    restore_context_checkpoints,
 )
 from api.storage import Store, normalize_received_telemetry
 
 BASE = 1_800_000_000
+TEST_ACTIVE_IDS = ("20101090", "20101091", "20101092", "20101093", "20101094")
 
 
 def reading(offset, temp=-20, **extra):
@@ -235,7 +237,7 @@ class PersistenceTests(unittest.TestCase):
         store.close()
         engine.close()
 
-    def test_stale_vehicles_are_pruned_but_audit_history_is_preserved(self):
+    def test_stale_vehicles_remain_unknown_and_audit_history_is_preserved(self):
         store = Store(self.api_path)
         store.ingest_received_telemetry(received(0), iso(BASE))
         store.ingest_received_telemetry(received(5, vehicle_id="FRESH"), iso(BASE + 5))
@@ -245,9 +247,13 @@ class PersistenceTests(unittest.TestCase):
         )
         self.assertEqual(store.prune_vehicles(BASE + 2), ["TEST-7"])
         self.assertEqual(
-            [v["vehicle_id"] for v in store.records("vehicles")], ["FRESH"]
+            [v["vehicle_id"] for v in store.records("vehicles")], ["FRESH", "TEST-7"]
         )
-        # The live row disappears; the audit trail does not.
+        stale = next(v for v in store.records("vehicles") if v["vehicle_id"] == "TEST-7")
+        self.assertEqual(stale["severity"], "unknown")
+        self.assertTrue(stale["telemetry_stale"])
+        self.assertEqual(store.prune_vehicles(BASE + 2), [])
+        # Identity, observations and audit evidence all remain.
         self.assertIn("TEST-7", store.temp_history())
         self.assertIn("FRESH", store.temp_history())
         audit = store.audit_trail(received_only=True)
@@ -389,9 +395,179 @@ class PersistenceTests(unittest.TestCase):
             store.close()
 
 
+    def test_ongoing_report_is_draft_and_finalizes_with_recovery(self):
+        engine = Engine(":memory:")
+        store = Store(self.api_path)
+        try:
+            first = engine.process(reading(0, -15), now=BASE)
+            store.ingest("telemetry", first["telemetry"], iso(BASE))
+            report = store.records("compliance")[0]
+            self.assertEqual(report["document_status"], "draft")
+            self.assertIsNone(report["breach_end"])
+            identity = report["evidence_id"]
+            for offset in range(5, 51, 5):
+                output = engine.process(reading(offset, -20), now=BASE + offset)
+                store.ingest("telemetry", output["telemetry"], iso(BASE + offset))
+                if output["evidence"]:
+                    store.ingest("compliance", output["evidence"], iso(BASE + offset))
+            final = store.records("compliance")[0]
+            self.assertEqual(final["evidence_id"], identity)
+            self.assertEqual(final["document_status"], "final")
+            self.assertIsNotNone(final["breach_end"])
+            self.assertEqual(final["peak_temperature"], -15)
+            self.assertEqual(final["min_allowed_celsius"], -25)
+            self.assertEqual(len(store.records("compliance")), 1)
+        finally:
+            store.close()
+            engine.close()
+
+    def test_new_session_interrupts_old_one_without_faking_resolution(self):
+        old_engine, new_engine, store = Engine(":memory:"), Engine(":memory:"), Store(self.api_path)
+        try:
+            old = old_engine.process(reading(0, -15), now=BASE)
+            new = new_engine.process(reading(60, -14), now=BASE + 60)
+            store.ingest("telemetry", old["telemetry"], iso(BASE))
+            store.ingest("telemetry", new["telemetry"], iso(BASE + 60))
+            records = store.records("incidents")
+            self.assertEqual(sum(i["status"] == "open" for i in records), 1)
+            interrupted = next(i for i in records if i["status"] == "interrupted")
+            self.assertIsNone(interrupted["end_time"])
+            self.assertEqual(interrupted["superseded_by"], new["telemetry"]["incident"]["incident_id"])
+            self.assertEqual(len(store.audit_trail("TEST-7")) > 2, True)
+        finally:
+            store.close()
+            old_engine.close()
+            new_engine.close()
+
+    def test_initial_reconciliation_preserves_old_data_and_marks_superseded_sessions(self):
+        store = Store(self.api_path)
+        engine = Engine(":memory:")
+        try:
+            original = engine.process(reading(0, -15), now=BASE)["telemetry"]["incident"]
+            for index in range(5):
+                item = {**original, "incident_id": f"OLD-{index}", "start_time": iso(BASE + index), "last_event_time": iso(BASE + index)}
+                store.db.execute("INSERT INTO incidents VALUES (?,?,?)", (item["incident_id"], BASE + index, json.dumps(item)))
+            store.db.commit()
+            store.close()
+            store = Store(self.api_path)
+            store._reconcile_existing_incidents()  # explicit legacy housekeeping, not the received-view startup
+            records = store.records("incidents")
+            self.assertEqual(len(records), 5)
+            self.assertEqual(sum(i["status"] == "open" for i in records), 1)
+            self.assertEqual(sum(i["status"] == "interrupted" for i in records), 4)
+            self.assertEqual(len(store.records("compliance")), 5)
+            self.assertTrue(all(doc["document_status"] == "draft" for doc in store.records("compliance")))
+        finally:
+            store.close()
+            engine.close()
+
+    def test_checkpoint_data_is_not_sent_to_dashboard_or_audit(self):
+        store, engine = Store(self.api_path), Engine(":memory:")
+        try:
+            output = engine.process(reading(0, -15), now=BASE)
+            self.assertIn("_checkpoint", output["telemetry"])
+            store.ingest("telemetry", output["telemetry"], iso(BASE))
+            self.assertNotIn("_checkpoint", store.records("vehicles")[0])
+            telemetry = next(row for row in store.audit_trail() if row["kind"] == "telemetry")
+            self.assertNotIn("_checkpoint", telemetry["data"])
+        finally:
+            store.close()
+            engine.close()
+
+    def test_bounded_stream_checkpoints_preserve_full_backend_timeline(self):
+        store, engine = Store(self.api_path), Engine(":memory:")
+        try:
+            for index in range(150):
+                output = engine.process(reading(index * 5, -15 if index % 2 == 0 else -26), now=BASE + index * 5)
+                store.ingest("telemetry", output["telemetry"], iso(BASE + index * 5))
+            self.assertEqual(output["telemetry"]["incident"]["event_count"], 150)
+            self.assertEqual(len(output["telemetry"]["incident"]["events"]), 128)
+            self.assertEqual(len(store.records("incidents")[0]["events"]), 150)
+            row = store.db.execute("SELECT payload FROM history WHERE vehicle_id=? ORDER BY ts DESC LIMIT 1", ("TEST-7",)).fetchone()
+            self.assertNotIn("incident", json.loads(row[0]))
+            self.assertNotIn("TEST-7", store.temp_history())  # legacy cargo is not received engine data
+        finally:
+            store.close()
+            engine.close()
+
+
+class CheckpointTests(unittest.TestCase):
+    def test_disk_loss_restores_incident_window_and_pending_outputs(self):
+        original, replacement = Engine(":memory:"), Engine(":memory:")
+        try:
+            output = original.process(reading(0, -15), now=BASE)
+            checkpoint = json.loads(json.dumps(output["telemetry"]))
+            self.assertTrue(replacement.restore_checkpoint(checkpoint))
+            self.assertEqual(replacement.pending()[0][1]["alert"], output["alert"])
+            self.assertIsNone(replacement.process(reading(0, -15), now=BASE))
+            continued = replacement.process(reading(5, -12), now=BASE + 5)
+            self.assertEqual(continued["telemetry"]["incident"]["incident_id"], output["telemetry"]["incident"]["incident_id"])
+            self.assertEqual(continued["telemetry"]["incident"]["max_temperature"], -12)
+            self.assertEqual(len(replacement._state("TEST-7")["history"]), 2)
+        finally:
+            original.close()
+            replacement.close()
+
+    def test_completed_recovery_checkpoint_replays_final_evidence(self):
+        original, replacement = Engine(":memory:"), Engine(":memory:")
+        try:
+            original.process(reading(0, -15), now=BASE)
+            for offset in range(5, 51, 5):
+                output = original.process(reading(offset, -20), now=BASE + offset)
+                if output["evidence"]:
+                    break
+            self.assertTrue(replacement.restore_checkpoint(output["telemetry"]))
+            self.assertIsNone(replacement._state("TEST-7")["incident"])
+            self.assertEqual(replacement.pending()[0][1]["evidence"]["evidence_id"], output["evidence"]["evidence_id"])
+        finally:
+            original.close()
+            replacement.close()
+
+    def test_restoration_uses_fixed_snapshot_and_only_latest_checkpoint(self):
+        from types import SimpleNamespace
+        original, replacement = Engine(":memory:"), Engine(":memory:")
+        try:
+            outputs = [original.process(reading(offset, -15), now=BASE + offset)["telemetry"] for offset in (0, 5, 10)]
+            partition = ("telemetry", 0)
+            class Reader:
+                def partitions_for_topic(self, _): return {0}
+                def beginning_offsets(self, _): return {partition: 0}
+                def end_offsets(self, _): return {partition: 2}
+                def assign(self, _): self.offset = 0
+                def seek(self, _, offset): self.offset = offset
+                def position(self, _): return self.offset
+                def poll(self, **_):
+                    self.offset = 3
+                    return {partition: [SimpleNamespace(offset=i, value=json.dumps(payload).encode()) for i, payload in enumerate(outputs)]}
+            self.assertEqual(restore_kafka_checkpoints(replacement, Reader(), "telemetry", lambda t, p: (t, p)), 1)
+            self.assertEqual(replacement._state("TEST-7")["last_ts"], BASE + 5)
+            self.assertEqual(len(replacement.pending()), 1)
+        finally:
+            original.close()
+            replacement.close()
+
+    def test_restoration_timeout_does_not_install_partial_state(self):
+        engine = Engine(":memory:")
+        try:
+            partition = ("telemetry", 0)
+            class Reader:
+                def partitions_for_topic(self, _): return {0}
+                def beginning_offsets(self, _): return {partition: 0}
+                def end_offsets(self, _): return {partition: 1}
+                def assign(self, _): pass
+                def seek(self, *_): pass
+                def position(self, _): return 0
+            with patch("condense.coldchain.time.monotonic", side_effect=[0, 2]):
+                with self.assertRaises(RuntimeError):
+                    restore_kafka_checkpoints(engine, Reader(), "telemetry", lambda t, p: (t, p), timeout=1)
+            self.assertEqual(engine.pending(), [])
+        finally:
+            engine.close()
+
+
 class ContextRulesTests(unittest.TestCase):
     def setUp(self):
-        self.rules = ContextRules(DEFAULT_ACTIVE_IDS)
+        self.rules = ContextRules(TEST_ACTIVE_IDS)
 
     def health(self, offset=0, **overrides):
         data = {
@@ -408,10 +584,10 @@ class ContextRulesTests(unittest.TestCase):
         return data
 
     def test_asset_ids_map_to_active_fleet_by_stream_index(self):
-        self.assertEqual(map_vehicle_id("TRUCK_001", DEFAULT_ACTIVE_IDS), "20101090")
-        self.assertEqual(map_vehicle_id("TRUCK_002", DEFAULT_ACTIVE_IDS), "20101091")
-        self.assertEqual(map_vehicle_id("TRUCK_031", DEFAULT_ACTIVE_IDS), "20101090")
-        self.assertEqual(map_vehicle_id("VAN_013", DEFAULT_ACTIVE_IDS), "20101092")
+        self.assertEqual(map_vehicle_id("TRUCK_001", TEST_ACTIVE_IDS), "20101090")
+        self.assertEqual(map_vehicle_id("TRUCK_002", TEST_ACTIVE_IDS), "20101091")
+        self.assertEqual(map_vehicle_id("TRUCK_031", TEST_ACTIVE_IDS), "20101090")
+        self.assertEqual(map_vehicle_id("VAN_013", TEST_ACTIVE_IDS), "20101092")
 
     def test_health_warning_keeps_source_asset_and_metrics(self):
         events = self.rules.process("vehicle-health", self.health(
@@ -497,7 +673,7 @@ class ContextPersistenceTests(unittest.TestCase):
     def test_context_joins_vehicle_without_marking_it_fresh(self):
         store = Store(self.path)
         store.ingest("telemetry", reading(0), iso(BASE + 10))
-        event = ContextRules(DEFAULT_ACTIVE_IDS).process("vehicle-health", {
+        event = ContextRules(TEST_ACTIVE_IDS).process("vehicle-health", {
             "asset_id": "TRUCK_001", "timestamp": iso(BASE),
             "engine": {"engine_temp_c": 72, "coolant_temp_c": 66, "oil_pressure_psi": 31},
             "electrical": {"battery_voltage": 14.2},
@@ -521,6 +697,75 @@ class ContextPersistenceTests(unittest.TestCase):
         self.assertEqual(store.ingest("context", event, iso(BASE + 10)), [])
         self.assertEqual(len(store.audit_trail("TEST-7")), 2)
         store.close()
+
+
+class FleetDiscoveryTests(unittest.TestCase):
+    def test_context_restart_restores_latest_retained_revision(self):
+        from types import SimpleNamespace
+        partition = ("alerts", 0)
+        records = [
+            {"source": CONTEXT_SOURCE, "context_kind": "vehicle-health", "timestamp": iso(BASE)},
+            {"source": CONTEXT_SOURCE, "event_type": "context_checkpoint", "state": {"_revision": 4, "discovered_vehicle_ids": ["V001", "V002"]}},
+            {"source": CONTEXT_SOURCE, "event_type": "context_checkpoint", "state": {"_revision": 5, "discovered_vehicle_ids": ["V001", "V002", "V003"]}},
+        ]
+        class Reader:
+            def partitions_for_topic(self, _): return {0}
+            def beginning_offsets(self, _): return {partition: 0}
+            def end_offsets(self, _): return {partition: 3}
+            def assign(self, _): self.offset = 0
+            def seek(self, _, offset): self.offset = offset
+            def position(self, _): return self.offset
+            def poll(self, **_):
+                self.offset = 3
+                return {partition: [SimpleNamespace(offset=i, value=json.dumps(record).encode()) for i, record in enumerate(records)]}
+        recovered = restore_context_checkpoints({}, Reader(), "alerts", lambda t, p: (t, p))
+        self.assertEqual(recovered["_revision"], 5)
+        self.assertEqual(len(recovered["discovered_vehicle_ids"]), 3)
+        newer_cache = {"_revision": 10}
+        self.assertEqual(restore_context_checkpoints(newer_cache, Reader(), "alerts", lambda t, p: (t, p)), newer_cache)
+
+    def test_default_context_has_no_hardcoded_fleet(self):
+        self.assertEqual(DEFAULT_ACTIVE_IDS, ())
+        event = ContextRules().process("logistics", {
+            "asset_id": "TRUCK_123", "timestamp": iso(BASE),
+        })[0]
+        self.assertEqual(event["vehicle_id"], "TRUCK_123")
+        self.assertEqual(event["correlation_method"], "unassociated_source_asset")
+
+    def test_discovery_accepts_more_than_five_vehicles(self):
+        rules = ContextRules()
+        ids = [f"V{i:03d}" for i in range(1, 51)]
+        rules.observe_fleet({"fleet_ids": ids, "vehicle_id": "V051"})
+        self.assertEqual(len(rules.active_ids), 51)
+        event = rules.process("logistics", {"asset_id": "TRUCK_050", "timestamp": iso(BASE)})[0]
+        self.assertEqual(event["vehicle_id"], "V050")
+        self.assertEqual(event["context"]["correlation_slot_count"], 51)
+        self.assertEqual(event["correlation_method"], "synthetic_stream_index")
+
+    def test_configured_seed_does_not_limit_discovered_fleet(self):
+        rules = ContextRules(TEST_ACTIVE_IDS)
+        rules.observe_fleet({"vehicleId": "fleet-extra-6"})
+        self.assertIn("fleet-extra-6", rules.active_ids)
+        self.assertEqual(len(rules.active_ids), 6)
+        restored = ContextRules()
+        restored.state = json.loads(json.dumps(rules.state))
+        restored.observe_fleet({})
+        self.assertEqual(restored.active_ids, rules.active_ids)
+
+    def test_matching_reported_identity_takes_precedence_over_demo_index(self):
+        rules = ContextRules(["fleet-a", "fleet-b"])
+        event = rules.process("logistics", {
+            "asset_id": "TRUCK_002", "vehicle_id": "fleet-a", "timestamp": iso(BASE),
+        })[0]
+        self.assertEqual(event["vehicle_id"], "fleet-a")
+        self.assertEqual(event["correlation_method"], "matching_vehicle_id")
+
+    def test_api_accepts_nonempty_ids_without_simulator_specific_format(self):
+        from api.main import valid_vehicle_payload
+        for identity in ["truck-001", "TRUCK_032", "fleet/asset-A", "V999", "20101099", 12]:
+            self.assertTrue(valid_vehicle_payload({"vehicle_id": identity}))
+        for identity in ["", "   ", None, True, {}, []]:
+            self.assertFalse(valid_vehicle_payload({"vehicle_id": identity}))
 
 
 if __name__ == "__main__":

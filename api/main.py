@@ -4,7 +4,6 @@ import asyncio
 import json
 import math
 import os
-import re
 import sys
 import time
 from collections import defaultdict, deque
@@ -34,9 +33,8 @@ HISTORY_LIMIT = 120
 AUDIT_LIMIT = 2000
 STALE_AFTER_SECONDS = 45
 
-# Accept both local simulator IDs (V003) and the official telematics numeric
-# IDs (for example 20101092). Freshness is enforced by event time, not ID shape.
-VALID_VEHICLE_ID = re.compile(r"^(?:V\d{3,}|\d{4,})$")
+# Accept every nonempty vehicle identity; freshness is enforced by event time,
+# not a fixed fleet list or simulator-specific ID format.
 
 subscribers: set[asyncio.Queue] = set()
 runtime_lock = RLock()
@@ -110,7 +108,7 @@ def trail_jump_ok(lat1, lon1, lat2, lon2) -> bool:
 
 def valid_vehicle_payload(data) -> bool:
     vid = data.get("vehicle_id")
-    return isinstance(vid, str) and bool(VALID_VEHICLE_ID.match(vid))
+    return (isinstance(vid, str) and bool(vid.strip())) or (isinstance(vid, int) and not isinstance(vid, bool))
 
 
 def enrich_telemetry(data: dict) -> dict:
@@ -184,7 +182,7 @@ def prune_stale_vehicles() -> list[str]:
         print(f"[api] Stale vehicle cleanup failed: {exc}")
         return []
     if removed:
-        print(f"[api] Removed {len(removed)} stale vehicles")
+        print(f"[api] Marked {len(removed)} vehicles stale (history retained)")
     return removed
 
 
@@ -194,7 +192,7 @@ async def retention_loop():
         removed = prune_stale_vehicles()
         if removed:
             await broadcast(
-                {"type": "vehicles_removed", "data": {"vehicle_ids": removed}}
+                {"type": "vehicles_stale", "data": {"vehicle_ids": removed}}
             )
 
 
@@ -221,9 +219,9 @@ def kafka_thread(loop, stopping):
         "sasl.mechanism": "SCRAM-SHA-512",
         "sasl.username": os.getenv("KAFKA_USERNAME", "git-configure"),
         "sasl.password": os.getenv("KAFKA_PASSWORD", ""),
-        # Fresh group per process: a restarted API must receive live data again.
-        "group.id": f"{PREFIX}api-server-{os.getpid()}",
-        "auto.offset.reset": "latest",
+        # Stable group resumes saved offsets, including outputs produced during downtime.
+        "group.id": os.getenv("API_GROUP_ID", f"{PREFIX}api-server"),
+        "auto.offset.reset": os.getenv("API_AUTO_OFFSET_RESET", "earliest"),
         "enable.auto.commit": False,
         "error_cb": kafka_error,
     }
@@ -264,6 +262,9 @@ def kafka_thread(loop, stopping):
                     and payload.get("source") == CONTEXT_SOURCE
                     and payload.get("context_kind")
                 ):
+                    if not valid_vehicle_payload(payload):
+                        raise ValueError("Missing context vehicle ID")
+                    payload["vehicle_id"] = str(payload["vehicle_id"]).strip()
                     received_at = datetime.now(timezone.utc).isoformat()
                     events = store.ingest("context", payload, received_at)
                 else:

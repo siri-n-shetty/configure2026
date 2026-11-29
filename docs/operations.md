@@ -1,0 +1,56 @@
+# Received-data-only operations
+
+The selected dashboard direction is received telematics and context observations.
+It does not translate engine temperature into cargo temperature, infer cargo
+limits, or show generated cold-chain incidents/reports as current evidence.
+Legacy cargo-processing helpers remain in Git for the original exercise, but
+their output is excluded from this view.
+
+## Current warnings and history
+
+Fleet attention and Alerts use the same fresh context observations. One current
+attention card aggregates the active warning reasons for each vehicle. Original
+notification age does not remove an issue while newer observations confirm it.
+Missing/stale context is not proof of a fault continuing or resolving.
+
+The 45-second threshold applies to measurement freshness. Trucks remain visible
+as Unknown with last-observed values; their identities, chart history and audit
+are not deleted. History shows received telemetry and context, including nominal
+and superseded observations. Initial REST responses cannot overwrite a newer SSE
+snapshot, and older/duplicate telemetry is not allowed to rewind current state.
+
+## Restart continuity
+
+`API_GROUP_ID` defaults to the stable `<team-prefix>api-server` group. Restarting
+the API resumes committed offsets rather than creating a fresh PID-based group
+that skips downtime messages. `API_AUTO_OFFSET_RESET=earliest` applies only when
+the group has no valid saved offset. Keep the API's SQLite database and serve all
+clients from one API instance; independent databases are not synchronised.
+
+Context v7 publishes a labelled control checkpoint to the **existing alerts
+topic**, after its context outputs are acknowledged and before input offsets are
+committed. This is internal state, not a sensor reading or warning. The API
+ignores checkpoint control records. On startup the context runner reads a fixed
+retained-topic snapshot and restores its latest revision before consuming input.
+
+This avoids requiring a Condense persistent volume or an additional Kafka topic.
+Recovery is bounded by Kafka retention and availability, requires one context
+replica, and does not provide exactly-once delivery or indefinite history. A
+first deployment has no checkpoints yet; in-memory state from before checkpoint
+support cannot be recovered automatically. The JSON file remains a local cache.
+
+## Deployment
+
+1. Stop the old API, then restart updated `api/main.py` using the same database.
+2. Deploy updated `condense/context_transform.py` as the context application,
+   with its requirements/Dockerfile. Keep one instance; stop obsolete instances.
+3. Retain a writable `CONTEXT_STATE_FILE` cache path. No persistent mount is
+   required for retained Kafka checkpoint recovery.
+4. `ACTIVE_VEHICLE_IDS` is an optional seed, not a cap. IDs are also discovered
+   from the existing temperature topic. A generator must still emit additional
+   vehicles before they can appear.
+5. Refresh the dashboard. Only rows labelled `received_telematics` are shown;
+   a still-running old API serving inferred cargo aliases must be updated first.
+
+Context index associations are labelled demo associations, not evidence of
+shared physical identity. They must not be used to confirm cargo-breach causes.

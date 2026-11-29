@@ -7,13 +7,59 @@ import json
 import os
 import signal
 import sys
+import time
 from pathlib import Path
 
-from confluent_kafka import Consumer, Producer
+from confluent_kafka import Consumer, Producer, TopicPartition, KafkaError
 from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "condense"))
-from coldchain import Engine
+from coldchain import Engine, event_seconds, RULE_VERSION
+
+
+def restore_checkpoints(engine, config, prefix):
+    """Restore a fixed Kafka topic snapshot without committing any offsets."""
+    topic = f"{prefix}cold-chain.telemetry"
+    reader = Consumer({**config, "group.id": f"{prefix}processor-recovery",
+                       "enable.auto.commit": False, "enable.partition.eof": True})
+    latest = {}
+    try:
+        metadata = reader.list_topics(topic=topic, timeout=15)
+        topic_info = metadata.topics.get(topic)
+        if topic_info is None or topic_info.error:
+            raise RuntimeError(f"Checkpoint topic unavailable: {topic}")
+        starts, ends = {}, {}
+        for partition in topic_info.partitions:
+            starts[partition], ends[partition] = reader.get_watermark_offsets(TopicPartition(topic, partition), timeout=15)
+        reader.assign([TopicPartition(topic, partition, starts[partition]) for partition in starts])
+        pending = {partition for partition in starts if starts[partition] < ends[partition]}
+        deadline = time.monotonic() + float(os.getenv("CHECKPOINT_RESTORE_TIMEOUT_SECONDS", "120"))
+        while pending:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Checkpoint restoration timed out; input consumption not started")
+            message = reader.poll(1)
+            if message is None:
+                continue
+            if message.error():
+                if message.error().code() == KafkaError._PARTITION_EOF and message.offset() >= ends[message.partition()]:
+                    pending.discard(message.partition())
+                    continue
+                raise RuntimeError(str(message.error()))
+            partition = message.partition()
+            if partition not in pending:
+                continue
+            if message.offset() < ends[partition]:
+                telemetry = json.loads(message.value().decode())
+                if isinstance(telemetry, dict) and isinstance(telemetry.get("_checkpoint"), dict) and telemetry.get("rule_version") == RULE_VERSION:
+                    vid = str(telemetry["vehicle_id"])
+                    if vid not in latest or event_seconds(telemetry["timestamp"]) > event_seconds(latest[vid]["timestamp"]):
+                        latest[vid] = telemetry
+            if message.offset() + 1 >= ends[partition]:
+                pending.discard(partition)
+        restored = sum(engine.restore_checkpoint(telemetry) for telemetry in latest.values())
+        print(f"[processor] Restored {restored} retained vehicle checkpoints")
+    finally:
+        reader.close()
 
 
 def main():
@@ -29,6 +75,7 @@ def main():
     consumer.subscribe([f"{prefix}cold-chain.{suffix}" for suffix in ("temperature", "doors", "gps")])
     producer = Producer(config)
     engine = Engine(os.getenv("PROCESSOR_STATE_DB", "coldchain_processor.sqlite3"))
+    restore_checkpoints(engine, config, prefix)
     running = True
 
     def stop(*_):
