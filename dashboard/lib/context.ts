@@ -99,6 +99,109 @@ export function isAttention(item: ContextItem): boolean {
   return item.severity === "warning";
 }
 
+export interface DriverAreaSummary {
+  observations: number;
+  vehicles: number;
+  phone_received: number;
+  phone_in_hand: number;
+  eyes_received: number;
+  eyes_closed: number;
+  seatbelt_received: number;
+  seatbelt_fastened: number;
+  warnings: number;
+  median_speed_kmh: number | null;
+  median_longitudinal_acceleration_mps2: number | null;
+  median_lateral_acceleration_mps2: number | null;
+  source_asset_ids: string[];
+  warning_reasons: { label: string; count: number }[];
+}
+
+function freshEnough(timestamp: string, now: number): boolean {
+  const ts = Date.parse(timestamp);
+  return Number.isFinite(ts) && now - ts >= -5_000 && now - ts <= 45_000;
+}
+
+function medianOf(values: number[]): number | null {
+  const sorted = values.filter(finite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+/**
+ * Area-wide view of the received driver-behavior stream. It never picks a
+ * representative vehicle: every current observation contributes equally, and
+ * booleans are reported as counts rather than as one driver's state.
+ */
+export function summarizeDriverBehavior(
+  contexts: ContextsByVehicle,
+  now: number = Date.now(),
+): DriverAreaSummary {
+  const rows: ContextItem[] = [];
+  for (const map of Object.values(contexts)) {
+    const item = map?.["driver-behavior"];
+    if (
+      item?.context_kind === "driver-behavior" &&
+      freshEnough(item.timestamp, now)
+    ) {
+      rows.push(item);
+    }
+  }
+
+  const empty: DriverAreaSummary = {
+    observations: 0,
+    vehicles: 0,
+    phone_received: 0,
+    phone_in_hand: 0,
+    eyes_received: 0,
+    eyes_closed: 0,
+    seatbelt_received: 0,
+    seatbelt_fastened: 0,
+    warnings: 0,
+    median_speed_kmh: null,
+    median_longitudinal_acceleration_mps2: null,
+    median_lateral_acceleration_mps2: null,
+    source_asset_ids: [],
+    warning_reasons: [],
+  };
+  if (!rows.length) return empty;
+
+  const reasonCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (!isAttention(row)) continue;
+    for (const reason of contextReasons("driver-behavior", row.metrics ?? {})) {
+      reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+    }
+  }
+
+  return {
+    observations: rows.length,
+    vehicles: rows.length,
+    phone_received: rows.filter((row) => typeof row.metrics?.phone_detected === "boolean").length,
+    phone_in_hand: rows.filter((row) => row.metrics?.phone_detected === true).length,
+    eyes_received: rows.filter((row) => typeof row.metrics?.eyes_closed === "boolean").length,
+    eyes_closed: rows.filter((row) => row.metrics?.eyes_closed === true).length,
+    seatbelt_received: rows.filter((row) => typeof row.metrics?.seatbelt_fastened === "boolean").length,
+    seatbelt_fastened: rows.filter((row) => row.metrics?.seatbelt_fastened === true).length,
+    warnings: rows.filter(isAttention).length,
+    median_speed_kmh: medianOf(rows.map((row) => finite(row.metrics?.speed_kmh) ?? NaN)),
+    median_longitudinal_acceleration_mps2: medianOf(
+      rows.map((row) => finite(row.metrics?.longitudinal_acceleration_mps2) ?? NaN),
+    ),
+    median_lateral_acceleration_mps2: medianOf(
+      rows.map((row) => finite(row.metrics?.lateral_acceleration_mps2) ?? NaN),
+    ),
+    source_asset_ids: Array.from(
+      new Set(rows.map((row) => row.source_asset_id).filter(Boolean)),
+    ).sort(),
+    warning_reasons: Array.from(reasonCounts.entries())
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+  };
+}
+
 export function shipmentPriority(item?: ContextItem | null): string | null {
   const raw = item?.metrics?.delivery_priority;
   if (raw == null) return null;

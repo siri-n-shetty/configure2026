@@ -12,10 +12,17 @@ import { receivedWarnings } from "../lib/received";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
+  contextReasons,
   contextSummary,
   isAttention,
   type ContextsByVehicle,
 } from "../lib/context";
+import {
+  buildVehicleNumbers,
+  vehicleNameLabel,
+  type VehicleNumbers,
+} from "../lib/vehicle";
+import { cleanHistoryMessage, sentenceCase } from "../lib/history";
 
 const SEVERITY_COLOR: Record<string, string> = {
   normal: "#22c55e",
@@ -40,6 +47,11 @@ type HistoryKind = "received" | "alert" | "context";
 
 const ALL_HISTORY = "__all__";
 
+interface HistoryFact {
+  label: string;
+  value: string;
+}
+
 interface HistoryItem {
   id: string;
   kind: HistoryKind;
@@ -47,6 +59,9 @@ interface HistoryItem {
   badge: string;
   title: string;
   detail: string;
+  facts?: HistoryFact[];
+  signals?: string[];
+  source?: string;
   severity?: string;
   temperature?: number | null;
   vehicleName?: string;
@@ -82,11 +97,13 @@ function formatTime(ts: string | null | undefined): string {
 
 function FleetRow({
   vehicle,
+  vehicleNumber,
   selected,
   onSelect,
   onHistory,
 }: {
   vehicle: Vehicle;
+  vehicleNumber?: number;
   selected: boolean;
   onSelect?: (vehicleId: string) => void;
   onHistory?: (vehicleId: string) => void;
@@ -98,10 +115,10 @@ function FleetRow({
   return (
     <div
       className={`rounded-lg border py-3 px-4 mb-2 transition-all ${
-        selected 
-          ? "border-blue-500/50 bg-blue-500/10" 
-          : isWarning 
-            ? "border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10" 
+        selected
+          ? "border-blue-500/50 bg-blue-500/10"
+          : isWarning
+            ? "border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10"
             : isUnknown
               ? "border-gray-500/30 bg-gray-500/5 hover:bg-gray-500/10"
               : "border-green-500/20 bg-green-500/5 hover:bg-green-500/8"
@@ -111,7 +128,7 @@ function FleetRow({
         type="button"
         onClick={() => onSelect?.(vehicle.vehicle_id)}
         className="flex w-full items-center justify-between gap-3 text-left"
-        title="Select vehicle and centre map"
+        title={`Select vehicle ${vehicleNumber ?? vehicle.vehicle_name} · received ID ${vehicle.vehicle_id}`}
       >
         <span className="flex min-w-0 items-center gap-3">
           <span
@@ -119,7 +136,7 @@ function FleetRow({
             style={{ background: color }}
           />
           <span className="truncate text-sm font-medium text-[#e6eaf0]">
-            {vehicle.vehicle_name}
+            {vehicleNumber ? vehicleNameLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber }) : vehicle.vehicle_name}
           </span>
         </span>
         <span className="shrink-0 font-mono text-sm font-medium" style={{ color }}>
@@ -128,14 +145,14 @@ function FleetRow({
       </button>
 
       <div className="mt-2 flex items-center justify-between gap-3 text-xs">
-        <span className="truncate text-[#8b95a3]">
-          ID: {vehicle.vehicle_id}
+        <span className="truncate text-[#8b95a3]" title={`Received ID ${vehicle.vehicle_id}`}>
+          {vehicleNumber ? "Full ID in details" : `ID: ${vehicle.vehicle_id}`}
         </span>
         <span className="flex shrink-0 items-center gap-3">
-          <span 
+          <span
             className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-              isWarning 
-                ? "bg-amber-500/20 text-amber-400" 
+              isWarning
+                ? "bg-amber-500/20 text-amber-400"
                 : isUnknown
                   ? "bg-gray-500/20 text-gray-400"
                   : "bg-green-500/20 text-green-400"
@@ -159,10 +176,12 @@ function FleetRow({
 
 function AlertCard({
   alert,
+  vehicleNumber,
   onSelect,
   now,
 }: {
   alert: Alert;
+  vehicleNumber?: number;
   onSelect?: (vehicleId: string) => void;
   now: number;
 }) {
@@ -188,16 +207,18 @@ function AlertCard({
       type="button"
       onClick={() => onSelect?.(alert.vehicle_id)}
       className={`w-full rounded-lg border ${bg} p-4 text-left transition-colors mb-3`}
-      title="Select vehicle and centre map"
+      title={`Select ${vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name} · received ID ${alert.vehicle_id}`}
     >
       {/* Header row */}
       <div className="flex items-center justify-between gap-3 mb-2">
         <div className="flex items-center gap-2">
-          <span 
+          <span
             className="h-2 w-2 rounded-full"
             style={{ background: color }}
           />
-          <span className="text-sm font-semibold text-[#e6eaf0]">{alert.vehicle_name}</span>
+          <span className="text-sm font-semibold text-[#e6eaf0]">
+            {vehicleNumber ? vehicleNameLabel(alert.vehicle_id, { [alert.vehicle_id]: vehicleNumber }) : alert.vehicle_name}
+          </span>
         </div>
         <span className="text-xs text-[#6b7280]">
           {relativeTime(alert.timestamp, now)}
@@ -235,22 +256,22 @@ function AlertCard({
 
 function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
   const isWarning = item.severity === "warning";
-  
+
   return (
     <div className={`rounded-lg border p-3 mb-2 ${
-      isWarning 
-        ? "border-amber-500/30 bg-amber-500/5" 
+      isWarning
+        ? "border-amber-500/30 bg-amber-500/5"
         : "border-[#202832] bg-[#111820]"
     }`}>
       <div className="flex items-center justify-between gap-3 mb-2">
-        <span className={`px-2 py-1 rounded text-xs font-bold uppercase tracking-wide ${
-          item.kind === "received" 
-            ? "bg-blue-500/15 text-blue-400" 
+        <span className={`px-2 py-1 rounded text-[11px] font-semibold ${
+          item.kind === "received"
+            ? "bg-blue-500/15 text-blue-400"
             : item.kind === "alert"
               ? "bg-amber-500/15 text-amber-400"
               : "bg-purple-500/15 text-purple-400"
         }`}>
-          {item.badge}
+          {sentenceCase(item.badge)}
         </span>
         <span className="text-xs text-[#8b95a3]" title={item.timestamp ?? ""}>
           {formatTime(item.timestamp)} · {relativeTime(item.timestamp, now)}
@@ -267,7 +288,35 @@ function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
           </span>
         )}
       </div>
-      <div className="mt-2 text-xs leading-relaxed text-[#8b95a3]">{item.detail}</div>
+      <div className="mt-2">
+        <div className="mb-1 text-[10px] font-semibold text-[#8b95a3]">Observation</div>
+        {item.facts && item.facts.length > 0 ? (
+          <div className="grid grid-cols-2 gap-1.5">
+            {item.facts.map((fact) => (
+              <div key={fact.label} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1.5">
+                <div className="text-[10px] text-[#8b95a3]">{fact.label}</div>
+                <div className="mt-0.5 font-mono text-xs text-[#e6eaf0]">{fact.value}</div>
+              </div>
+            ))}
+          </div>
+        ) : item.signals && item.signals.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {item.signals.map((signal) => (
+              <span key={signal} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1 text-[11px] text-[#c7ced8]">
+                {sentenceCase(signal)}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs leading-relaxed text-[#c7ced8]">{sentenceCase(item.detail)}</div>
+        )}
+      </div>
+      {item.source && (
+        <div className="mt-2 flex items-center gap-2 border-t border-[#202832] pt-2 text-[11px]">
+          <span className="text-[#8b95a3]">Source:</span>
+          <span className="font-mono text-[#c7ced8]">{item.source}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -288,16 +337,14 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
     return {
       ...base,
       kind: "received",
-      badge: "RECEIVED TELEMETRY",
+      badge: "Received telemetry",
       title: "Engine temperature reading",
-      detail:
-        [
-          sample.speed_kmh != null ? `${Math.round(sample.speed_kmh)} km/h` : null,
-          sample.fuel_level_pct != null ? `fuel ${Math.round(sample.fuel_level_pct)}%` : null,
-          sample.ignition ? `ignition ${sample.ignition}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") || "Telematics persisted to the audit trail",
+      detail: "Telematics persisted to the audit trail",
+      facts: [
+        sample.speed_kmh != null ? { label: "Speed", value: `${Math.round(sample.speed_kmh)} km/h` } : null,
+        sample.fuel_level_pct != null ? { label: "Fuel", value: `${Math.round(sample.fuel_level_pct)}%` } : null,
+        sample.ignition ? { label: "Ignition", value: String(sample.ignition) } : null,
+      ].filter((fact): fact is HistoryFact => fact != null),
       severity: sample.severity,
       temperature: temp,
     };
@@ -308,9 +355,10 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
     return {
       ...base,
       kind: "alert",
-      badge: "CONTEXT WARNING",
+      badge: "Context warning",
       title: CONTEXT_KIND_LABEL[alert.context_kind ?? ""] ?? "Context observation",
-      detail: alert.message || "Received context observation",
+      detail: cleanHistoryMessage(alert.message, alert.source_asset_id) || "Received context observation",
+      source: alert.source_asset_id || undefined,
       severity: alert.severity,
     };
   }
@@ -322,9 +370,13 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
     return {
       ...base,
       kind: "context",
-      badge: "CONTEXT",
+      badge: "Context",
       title: CONTEXT_KIND_LABEL[context.context_kind] ?? context.context_kind,
-      detail: `${contextSummary(context)} · source ${context.source_asset_id}`,
+      detail: cleanHistoryMessage(contextSummary(context), context.source_asset_id),
+      signals: (contextReasons(context.context_kind, context.metrics ?? {}) ?? [])
+        .map((reason) => cleanHistoryMessage(reason, context.source_asset_id))
+        .filter(Boolean),
+      source: context.source_asset_id || undefined,
       severity: isAttention(context) ? "warning" : "normal",
     };
   }
@@ -362,6 +414,10 @@ export default function AlertFeed({
   const lastSelectedRef = useRef(selectedVehicleId);
   // A replay frame supplies its own clock; live mode follows the wall clock.
   const now = clock ?? localNow;
+  const vehicleNumbers = useMemo<VehicleNumbers>(
+    () => buildVehicleNumbers(vehicles.map((v) => v.vehicle_id)),
+    [vehicles],
+  );
   const prevScrollRef = useRef({
     tab: "",
     key: "",
@@ -399,8 +455,7 @@ export default function AlertFeed({
 
   const historyItems = useMemo<HistoryItem[]>(() => {
     if (!historyVehicleId) return [];
-    const labelFor = (id: string) =>
-      vehicles.find((v) => v.vehicle_id === id)?.vehicle_name ?? id;
+    const labelFor = (id: string) => vehicleNameLabel(id, vehicleNumbers);
 
     return audit
       .filter(
@@ -410,15 +465,13 @@ export default function AlertFeed({
       .map((record) => {
         const item = auditToHistoryItem(record);
         if (!item) return null;
-        if (historyVehicleId === ALL_HISTORY && !item.vehicleName) {
-          item.vehicleName = labelFor(record.vehicle_id);
-        }
+        item.vehicleName = labelFor(record.vehicle_id);
         return item;
       })
       .filter((item): item is HistoryItem => item != null)
       .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
       .slice(0, 200);
-  }, [audit, historyVehicleId, vehicles]);
+  }, [audit, historyVehicleId, vehicles, vehicleNumbers]);
 
   const historyTotal =
     historyVehicleId === ALL_HISTORY
@@ -474,8 +527,8 @@ export default function AlertFeed({
             key={item.key}
             onClick={() => setTab(item.key)}
             className={`relative min-w-0 flex-1 py-3.5 text-sm font-medium transition-all ${
-              tab === item.key 
-                ? "text-white bg-[#111820]" 
+              tab === item.key
+                ? "text-white bg-[#111820]"
                 : "text-[#6b7280] hover:text-[#c7ced8] hover:bg-[#111820]/50"
             }`}
             title={item.label}
@@ -518,6 +571,7 @@ export default function AlertFeed({
               <FleetRow
                 key={v.vehicle_id}
                 vehicle={v}
+                vehicleNumber={vehicleNumbers[v.vehicle_id]}
                 selected={v.vehicle_id === selectedVehicleId}
                 onSelect={onSelect}
                 onHistory={(id) => {
@@ -533,7 +587,7 @@ export default function AlertFeed({
           <>
             <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-4 py-3 mb-4">
               <p className="text-sm text-blue-300">
-                <span className="font-semibold">Live Alerts</span> — Warnings from received datastream fields. 
+                <span className="font-semibold">Live Alerts</span> — Warnings from received datastream fields.
                 Nominal and superseded observations are in History.
               </p>
             </div>
@@ -545,7 +599,13 @@ export default function AlertFeed({
               </div>
             )}
             {liveAlerts.map((a, i) => (
-              <AlertCard key={a.alert_id ?? i} alert={a} onSelect={onSelect} now={now} />
+              <AlertCard
+                key={a.alert_id ?? i}
+                alert={a}
+                vehicleNumber={vehicleNumbers[a.vehicle_id]}
+                onSelect={onSelect}
+                now={now}
+              />
             ))}
           </>
         )}
@@ -575,8 +635,8 @@ export default function AlertFeed({
               >
                 <option value={ALL_HISTORY}>All vehicles · {audit.length} events</option>
                 {vehicles.map((v) => (
-                  <option key={v.vehicle_id} value={v.vehicle_id}>
-                    {v.vehicle_name} · {v.vehicle_id}
+                  <option key={v.vehicle_id} value={v.vehicle_id} title={`Received ID ${v.vehicle_id}`}>
+                    {vehicleNameLabel(v.vehicle_id, vehicleNumbers)}
                   </option>
                 ))}
               </select>

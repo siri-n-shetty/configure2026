@@ -20,6 +20,7 @@ import { displayReceivedVehicle } from "../lib/received";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
 import type { MapView } from "../lib/mapView";
+import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
 
 type MapProps = {
   vehicles: Vehicle[];
@@ -267,11 +268,13 @@ function MetricGuide() {
 
 function SelectedVehiclePanel({
   vehicle,
+  vehicleNumber,
   contexts,
   onOpenDetails,
   onClose,
 }: {
   vehicle: Vehicle;
+  vehicleNumber?: number;
   contexts: Record<string, VehicleContext>;
   onOpenDetails: () => void;
   onClose: () => void;
@@ -294,7 +297,14 @@ function SelectedVehiclePanel({
   return (
     <div className="ui-panel absolute right-4 top-4 z-[1100] w-56 rounded-lg p-3 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-medium text-[#e6eaf0]">{vehicle.vehicle_name}</span>
+        <span
+          className="font-medium text-[#e6eaf0]"
+          title={`Received ID ${vehicle.vehicle_id}`}
+        >
+          {vehicleNumber
+            ? vehicleNumberLabel(vehicle.vehicle_id, { [vehicle.vehicle_id]: vehicleNumber })
+            : vehicle.vehicle_name}
+        </span>
         <button
           onClick={onClose}
           className="text-[#5f6a78] hover:text-[#e6eaf0]"
@@ -642,6 +652,7 @@ function Dashboard() {
       effectiveNow,
       mode === "replay" || connected,
     ));
+  const vehicleNumbers = buildVehicleNumbers(displayVehicles.map((v) => v.vehicle_id));
   const telemetryLive = mode === "live" && connected
     && streamStatus?.kafka_status === "receiving"
     && isFresh(streamStatus.last_event_time, now) && isFresh(streamStatus.last_received_at, now);
@@ -649,12 +660,12 @@ function Dashboard() {
   const attentionVehicles = displayVehicles.filter(
     (v) => v.severity === "warning"
   ).length;
-  
+
   // Calculate stream lag from last event time
   const streamLag = streamStatus?.last_event_time
     ? Math.max(0, (effectiveNow - new Date(streamStatus.last_event_time).getTime()) / 1000)
     : null;
-  
+
   const selectedVehicle = displayVehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
@@ -786,7 +797,14 @@ function Dashboard() {
           {/* Fleet metrics live in the header, leaving the map unobstructed. */}
           <div className="pointer-events-none absolute inset-x-4 top-4 z-[1000] flex flex-col items-start gap-3">
           <div className="pointer-events-auto w-full max-w-[1100px]">
-            <FleetBrief brief={brief} onSelect={selectVehicle} />
+            <FleetBrief
+              brief={brief}
+              onSelect={selectVehicle}
+              contexts={contexts}
+              selectedVehicleId={selectedVehicleId}
+              vehicleNumbers={vehicleNumbers}
+              now={effectiveNow}
+            />
           </div>
           </div>
 
@@ -804,6 +822,7 @@ function Dashboard() {
           {selectedVehicle && (
             <SelectedVehiclePanel
               vehicle={selectedVehicle}
+              vehicleNumber={vehicleNumbers[selectedVehicle.vehicle_id]}
               contexts={contexts[selectedVehicle.vehicle_id] ?? {}}
               onOpenDetails={() => setDetailsOpen(true)}
               onClose={() => {
@@ -849,6 +868,7 @@ function Dashboard() {
       {detailsOpen && selectedVehicle && (
         <VehicleDetailPanel
           vehicle={selectedVehicle}
+          vehicleNumber={vehicleNumbers[selectedVehicle.vehicle_id]}
           history={detailHistory}
           contexts={contexts[selectedVehicleId ?? ""] ?? {}}
           decision={selectedDecision}

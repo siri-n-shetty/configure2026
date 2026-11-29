@@ -21,6 +21,7 @@ import {
 import "leaflet/dist/leaflet.css";
 import type { TrailPoint, Vehicle } from "../app/page";
 import type { MapView } from "../lib/mapView";
+import { buildVehicleNumbers, vehicleNumberLabel } from "../lib/vehicle";
 
 const SEVERITY_COLOR: Record<string, string> = {
   warning: "#d4a72c",
@@ -275,6 +276,8 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
         .sort((a, b) => b.vehicles.length - a.vehicles.length);
     }, [clustered, positioned, zoom]);
 
+    const vehicleNumbers = buildVehicleNumbers(vehicles.map((v) => v.vehicle_id));
+
     const markers = useMemo(
       () =>
         [...positioned]
@@ -384,7 +387,14 @@ const VehicleMap = forwardRef<VehicleMapHandle, VehicleMapProps>(
               >
                 <Popup>
                   <div className="text-xs">
-                    <div className="font-semibold">{v.vehicle_name}</div>
+                    <div className="font-semibold">
+                      {v.vehicle_id
+                        ? vehicleNumberLabel(v.vehicle_id, vehicleNumbers)
+                        : v.vehicle_name}
+                    </div>
+                    {v.vehicle_id && (
+                      <div className="text-[10px] text-[#6b7280]">{v.vehicle_id}</div>
+                    )}
                     <div>
                       {(v.engine_temp_c ?? v.temperature_celsius)?.toFixed(1) ?? "—"}°C{" "}
                       <span className="text-[#5f6a78]">engine</span>

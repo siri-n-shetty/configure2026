@@ -13,9 +13,11 @@ import {
   contextReasons,
   isAttention,
 } from "../lib/context";
+import { vehicleNumberLabel, vehicleNameLabel } from "../lib/vehicle";
 
 interface Props {
   vehicle: Vehicle;
+  vehicleNumber?: number;
   history: TempReading[];
   contexts?: Record<string, VehicleContext>;
   decision?: AttentionItem | null;
@@ -121,7 +123,7 @@ function TableRow({
   );
 }
 
-export default function VehicleDetailPanel({ vehicle: v, history, contexts = {}, decision, now: clock, onClose }: Props) {
+export default function VehicleDetailPanel({ vehicle: v, vehicleNumber, history, contexts = {}, decision, now: clock, onClose }: Props) {
   // Tick every second so duration + freshness stay live. Replay frames pass
   // their recorded clock instead, so the same rules apply to both modes.
   const [localNow, setLocalNow] = useState(Date.now());
@@ -159,14 +161,23 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
       >
         {/* ── Header - More prominent ──────────────────────────────────── */}
         <div className={`border-b p-6 ${
-          isWarning 
-            ? "border-amber-500/30 bg-gradient-to-r from-amber-500/10 to-transparent" 
+          isWarning
+            ? "border-amber-500/30 bg-gradient-to-r from-amber-500/10 to-transparent"
             : "border-[#202832]"
         }`}>
           <div className="flex items-start justify-between">
             <div>
               <div className="flex items-center gap-3 mb-2">
-                <span className="text-base font-semibold text-[#e6eaf0]">{v.vehicle_name}</span>
+                <span className="text-base font-semibold text-[#e6eaf0]">
+                  {vehicleNumber
+                    ? vehicleNumberLabel(v.vehicle_id, { [v.vehicle_id]: vehicleNumber })
+                    : v.vehicle_name}
+                </span>
+                {vehicleNumber && (
+                  <span className="text-xs text-[#6b7280]" title="Received fleet ID">
+                    {v.vehicle_id}
+                  </span>
+                )}
                 {shipmentId && (
                   <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
                     {shipmentId}
@@ -174,8 +185,8 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 )}
               </div>
               <div className="flex items-center gap-3">
-                <span 
-                  className="h-4 w-4 rounded-full" 
+                <span
+                  className="h-4 w-4 rounded-full"
                   style={{ background: statusColor }}
                 />
                 <span className={`text-sm font-medium ${
@@ -219,8 +230,8 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                       {reason.detail && <p className="text-sm text-[#8b95a3] mt-1">{reason.detail}</p>}
                       <div className="flex items-center gap-2 mt-2 text-xs">
                         <span className={`px-1.5 py-0.5 rounded ${
-                          reason.derived 
-                            ? "bg-purple-500/15 text-purple-400" 
+                          reason.derived
+                            ? "bg-purple-500/15 text-purple-400"
                             : "bg-blue-500/15 text-blue-400"
                         }`}>
                           {reason.derived ? "derived" : "received"}
@@ -243,12 +254,12 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           <h3 className="text-sm font-semibold text-[#8b95a3] mb-4">
             Vehicle telemetry
           </h3>
-          
+
           {/* Primary metrics - highlighted cards */}
           <div className="grid grid-cols-2 gap-4 mb-5">
             <div className={`rounded-xl p-4 border ${
-              (engineTemp ?? 0) > 100 
-                ? "bg-amber-500/10 border-amber-500/30" 
+              (engineTemp ?? 0) > 100
+                ? "bg-amber-500/10 border-amber-500/30"
                 : "bg-[#111820] border-[#202832]"
             }`}>
               <div className="text-xs text-[#8b95a3] mb-1">Engine temperature</div>
@@ -381,7 +392,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 const itemFresh = isFresh(item.timestamp, now);
                 const attention = isAttention(item);
                 const reasons = contextReasons(kind, item.metrics);
-                
+
                 // Icons for each context kind
                 const icons: Record<string, string> = {
                   "vehicle-health": "🔧",
@@ -389,19 +400,19 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                   "geofence": "📍",
                   "logistics": "📦",
                 };
-                
+
                 const keys: Record<string, string[]> = {
                   "vehicle-health": ["engine_temp_c", "coolant_temp_c", "oil_pressure_psi", "battery_voltage", "dtc_count"],
                   "driver-behavior": ["speed_kmh", "longitudinal_acceleration_mps2", "lateral_acceleration_mps2", "seatbelt_fastened", "phone_detected", "eyes_closed"],
                   geofence: ["zone_id", "previous_zone_id", "transition", "speed_kmh"],
                   logistics: ["shipment_id", "delivery_priority", "package_count", "total_weight_kg"],
                 };
-                
+
                 return (
-                  <div 
-                    key={kind} 
+                  <div
+                    key={kind}
                     className={`rounded-lg overflow-hidden border ${
-                      attention 
+                      attention
                         ? "border-amber-500/25 bg-[#111820]"
                         : "border-[#202832] bg-[#111820]"
                     }`}
@@ -415,22 +426,22 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                           </span>
                         </div>
                         <span className={`flex items-center gap-2 px-2 py-1 rounded text-xs font-medium ${
-                          attention 
+                          attention
                             ? "bg-amber-500/10 text-amber-300"
                             : "text-[#8b95a3]"
                         }`}>
-                          <span 
+                          <span
                             className="h-1.5 w-1.5 rounded-full"
-                            style={{ 
+                            style={{
                               background: attention ? "#f59e0b" : "#22c55e",
-                            }} 
+                            }}
                           />
                           {itemFresh ? "Live" : "Stale"} · {attention ? "Attention" : "Nominal"}
                         </span>
                       </div>
                       <p className="mt-2 text-sm leading-relaxed text-[#e6eaf0]">{item.message}</p>
                     </div>
-                    
+
                     {/* Why attention/nominal section */}
                     <div className="px-4 py-3 border-t border-[#202832]">
                       <div className={`text-sm font-medium mb-1 ${attention ? "text-amber-400" : "text-[#c7ced8]"}`}>
@@ -439,8 +450,8 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                       {attention && reasons.length ? (
                         <div className="space-y-0.5">
                           {reasons.map((reason, ri) => (
-                            <div 
-                              key={ri} 
+                            <div
+                              key={ri}
                               className="flex items-center gap-3 py-1"
                             >
                               <span className="text-amber-400 font-bold">•</span>
@@ -454,7 +465,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                         </div>
                       )}
                     </div>
-                    
+
                     {/* Observed fields - expanded by default for attention items */}
                     <details className="group" open={attention}>
                       <summary className="px-4 py-2 cursor-pointer bg-[#0d1218] hover:bg-[#111820] transition-colors border-t border-[#202832]">
@@ -476,12 +487,12 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                               const isBoolWarning = val === true && (key === "phone_detected" || key === "eyes_closed");
                               const isBoolWarning2 = val === false && key === "seatbelt_fastened";
                               const highlight = isHighValue || isBoolWarning || isBoolWarning2;
-                              
+
                               return (
-                                <div 
-                                  key={key} 
+                                <div
+                                  key={key}
                                   className={`rounded-md px-2.5 py-2 border ${
-                                    highlight 
+                                    highlight
                                       ? "bg-amber-500/5 border-amber-500/20"
                                       : "bg-[#111820] border-[#202832]"
                                   }`}
@@ -500,10 +511,16 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                         </div>
                       </div>
                     </details>
-                    
+
                     {/* Footer */}
                     <div className="px-5 py-2.5 bg-[#0a0e14] border-t border-[#202832] text-xs text-[#6b7280]">
-                      {contextMappingLine(item.source_asset_id, v.vehicle_name, item)}
+                      {contextMappingLine(
+                        item.source_asset_id,
+                        vehicleNumber
+                          ? vehicleNameLabel(v.vehicle_id, { [v.vehicle_id]: vehicleNumber })
+                          : v.vehicle_name,
+                        item,
+                      )}
                     </div>
                   </div>
                 );
