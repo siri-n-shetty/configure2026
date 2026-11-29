@@ -685,7 +685,7 @@ export default function Dashboard() {
         </div>
 
         {feedOpen && (
-          <aside className="w-72 shrink-0 border-l border-gray-800 bg-gray-900">
+          <aside className="w-96 xl:w-[28rem] shrink-0 border-l border-gray-800 bg-gray-900">
             <AlertFeed
               vehicles={vehicles}
               incidents={incidents}
