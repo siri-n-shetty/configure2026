@@ -22,6 +22,7 @@ import {
   vehicleNameLabel,
   type VehicleNumbers,
 } from "../lib/vehicle";
+import { cleanHistoryMessage, sentenceCase } from "../lib/history";
 
 const SEVERITY_COLOR: Record<string, string> = {
   normal: "#22c55e",
@@ -64,11 +65,6 @@ interface HistoryItem {
   severity?: string;
   temperature?: number | null;
   vehicleName?: string;
-}
-
-function sentenceCase(value: string): string {
-  const text = value.trim();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 }
 
 function timestampValue(ts: string | null | undefined): number {
@@ -282,29 +278,32 @@ function HistoryCard({ item, now }: { item: HistoryItem; now: number }) {
           </span>
         )}
       </div>
-      {item.facts && item.facts.length > 0 ? (
-        <div className="mt-2 grid grid-cols-2 gap-1.5">
-          {item.facts.map((fact) => (
-            <div key={fact.label} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1.5">
-              <div className="text-[10px] text-[#8b95a3]">{fact.label}</div>
-              <div className="mt-0.5 font-mono text-xs text-[#e6eaf0]">{fact.value}</div>
-            </div>
-          ))}
-        </div>
-      ) : item.signals && item.signals.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {item.signals.map((signal) => (
-            <span key={signal} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1 text-[11px] text-[#c7ced8]">
-              {sentenceCase(signal)}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <div className="mt-2 text-xs leading-relaxed text-[#c7ced8]">{sentenceCase(item.detail)}</div>
-      )}
+      <div className="mt-2">
+        <div className="mb-1 text-[10px] font-semibold text-[#8b95a3]">Observation</div>
+        {item.facts && item.facts.length > 0 ? (
+          <div className="grid grid-cols-2 gap-1.5">
+            {item.facts.map((fact) => (
+              <div key={fact.label} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1.5">
+                <div className="text-[10px] text-[#8b95a3]">{fact.label}</div>
+                <div className="mt-0.5 font-mono text-xs text-[#e6eaf0]">{fact.value}</div>
+              </div>
+            ))}
+          </div>
+        ) : item.signals && item.signals.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {item.signals.map((signal) => (
+              <span key={signal} className="rounded border border-[#202832] bg-[#0d1218] px-2 py-1 text-[11px] text-[#c7ced8]">
+                {sentenceCase(signal)}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs leading-relaxed text-[#c7ced8]">{sentenceCase(item.detail)}</div>
+        )}
+      </div>
       {item.source && (
         <div className="mt-2 flex items-center gap-2 border-t border-[#202832] pt-2 text-[11px]">
-          <span className="text-[#8b95a3]">Source</span>
+          <span className="text-[#8b95a3]">Source:</span>
           <span className="font-mono text-[#c7ced8]">{item.source}</span>
         </div>
       )}
@@ -354,7 +353,7 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
       kind: "alert",
       badge: "Context warning",
       title: CONTEXT_KIND_LABEL[alert.context_kind ?? ""] ?? "Context observation",
-      detail: alert.message || "Received context observation",
+      detail: cleanHistoryMessage(alert.message) || "Received context observation",
       source: alert.source_asset_id || undefined,
       severity: alert.severity,
     };
@@ -369,8 +368,10 @@ function auditToHistoryItem(record: AuditEvent): HistoryItem | null {
       kind: "context",
       badge: "Context",
       title: CONTEXT_KIND_LABEL[context.context_kind] ?? context.context_kind,
-      detail: contextSummary(context),
-      signals: contextReasons(context.context_kind, context.metrics ?? {}),
+      detail: cleanHistoryMessage(contextSummary(context), context.source_asset_id),
+      signals: (contextReasons(context.context_kind, context.metrics ?? {}) ?? [])
+        .map((reason) => cleanHistoryMessage(reason, context.source_asset_id))
+        .filter(Boolean),
       source: context.source_asset_id,
       severity: isAttention(context) ? "warning" : "normal",
     };
