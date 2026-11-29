@@ -24,15 +24,15 @@ interface Props {
 }
 
 const SEVERITY_COLOR: Record<string, string> = {
-  normal: "#4f9e78",
-  warning: "#d4a72c",
-  unknown: "#8b95a3",
+  normal: "#22c55e",
+  warning: "#f59e0b",
+  unknown: "#6b7280",
 };
 
 const SEVERITY_LABEL: Record<string, string> = {
-  normal: "Nominal",
-  warning: "Attention",
-  unknown: "Unknown / stale telemetry",
+  normal: "✓ Nominal",
+  warning: "⚠ Attention Required",
+  unknown: "○ Unknown / stale telemetry",
 };
 
 function metricText(value: unknown): string {
@@ -72,23 +72,31 @@ function Row({
   value,
   valueClass,
   source,
+  highlight,
 }: {
   label: string;
   value: React.ReactNode;
   valueClass?: string;
   source?: "received" | "derived";
+  highlight?: boolean;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 border-b ui-hairline py-2 last:border-0">
-      <span className="text-xs ui-muted">
+    <div className={`flex items-baseline justify-between gap-4 border-b border-[#202832] py-3 last:border-0 ${
+      highlight ? "bg-amber-500/5 -mx-3 px-3 rounded" : ""
+    }`}>
+      <span className="text-sm text-[#8b95a3]">
         {label}
         {source && (
-          <span className="ml-1.5 font-mono text-[9px] uppercase tracking-wide text-[#5f6a78]">
+          <span className={`ml-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${
+            source === "received" 
+              ? "bg-blue-500/15 text-blue-400" 
+              : "bg-purple-500/15 text-purple-400"
+          }`}>
             {source}
           </span>
         )}
       </span>
-      <span className={`text-right text-xs text-[#c7ced8] ${valueClass ?? ""}`}>{value}</span>
+      <span className={`text-right text-sm font-medium text-[#e6eaf0] ${valueClass ?? ""}`}>{value}</span>
     </div>
   );
 }
@@ -112,64 +120,97 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
 
   const fresh        = isFresh(v.last_updated, now) && v.severity !== "unknown";
   const severity     = fresh ? v.severity : "unknown";
-  const statusColor  = SEVERITY_COLOR[severity] ?? "#8b95a3";
+  const statusColor  = SEVERITY_COLOR[severity] ?? "#6b7280";
   const statusLabel  = SEVERITY_LABEL[severity] ?? severity;
   const freshness    = telemetryAge(v.last_updated, now);
   const engineTemp   = v.engine_temp_c ?? v.temperature_celsius;
   const coolantTemp  = contexts["vehicle-health"]?.metrics?.coolant_temp_c;
   const shipmentId   = receivedShipmentId(contexts);
+  const isWarning    = severity === "warning";
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="ui-panel relative max-h-[90vh] w-full max-w-[600px] overflow-y-auto rounded-lg"
+        className="ui-panel relative max-h-[90vh] w-full max-w-[700px] overflow-y-auto rounded-2xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ── Header ──────────────────────────────────────────────────── */}
-        <div className="flex items-start justify-between border-b ui-hairline p-5">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="text-base font-medium text-[#e6eaf0]">{v.vehicle_name}</span>
-              {shipmentId && (
-                <span className="ui-kicker">{shipmentId}</span>
-              )}
+        {/* ── Header - More prominent ──────────────────────────────────── */}
+        <div className={`border-b p-6 ${
+          isWarning 
+            ? "border-amber-500/30 bg-gradient-to-r from-amber-500/10 to-transparent" 
+            : "border-[#202832]"
+        }`}>
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="flex items-center gap-3 mb-2">
+                <span className="text-2xl font-bold text-[#e6eaf0]">{v.vehicle_name}</span>
+                {shipmentId && (
+                  <span className="px-2 py-1 rounded bg-blue-500/15 border border-blue-500/30 text-blue-400 text-xs font-semibold">
+                    {shipmentId}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <span 
+                  className="h-4 w-4 rounded-full" 
+                  style={{ background: statusColor, boxShadow: `0 0 12px ${statusColor}80` }} 
+                />
+                <span className={`text-base font-semibold ${
+                  isWarning ? "text-amber-400" : severity === "normal" ? "text-green-400" : "text-gray-400"
+                }`}>
+                  {statusLabel}
+                </span>
+                <span className="text-sm text-[#6b7280]">·</span>
+                <span className="text-sm text-[#8b95a3]">Received telematics</span>
+              </div>
             </div>
-            <div className="mt-1 flex items-center gap-2 text-[10px] ui-muted">
-              <span className="h-1.5 w-1.5 rounded-full" style={{ background: statusColor }} />
-              {statusLabel}
-              <span>·</span>
-              <span>Received telematics</span>
-            </div>
-          </div>
 
-          <button
-            onClick={onClose}
-            className="text-xl leading-none text-[#5f6a78] transition-colors hover:text-[#e6eaf0]"
-          >
-            ×
-          </button>
+            <button
+              onClick={onClose}
+              className="text-2xl leading-none text-[#6b7280] transition-colors hover:text-[#e6eaf0] p-2 rounded-lg hover:bg-white/5"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         {decision && (
-          <div className="border-b ui-hairline px-5 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="ui-kicker">Why this conclusion?</div>
-              <div className="text-[10px] ui-muted">
+          <div className="border-b border-amber-500/30 bg-amber-500/5 px-6 py-4">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="text-sm font-bold text-amber-400 uppercase tracking-wide">
+                ⚠ Why This Conclusion?
+              </div>
+              <div className="px-2 py-1 rounded bg-amber-500/20 text-amber-400 text-xs font-bold">
                 {decision.level} · {decision.reasons.length} observations
               </div>
             </div>
-            <div className="mt-2 space-y-1.5">
+            <div className="space-y-3">
               {decision.reasons.map((reason, index) => (
-                <div key={`${reason.label}:${index}`} className="text-[11px] leading-relaxed">
-                  <span className="font-mono ui-muted">{index + 1}.</span>{" "}
-                  <span className="text-[#c7ced8]">{reason.label}</span>
-                  {reason.detail && <span className="ui-muted"> — {reason.detail}</span>}
-                  <div className="pl-5 text-[10px] ui-muted">
-                    {reason.derived ? "derived" : "received"} · {reason.source}
-                    {reason.timestamp ? ` · ${reason.timestamp.slice(0, 16)}` : ""}
+                <div key={`${reason.label}:${index}`} className="bg-[#111820] rounded-lg p-3 border border-amber-500/20">
+                  <div className="flex items-start gap-3">
+                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-amber-500/20 text-amber-400 text-xs font-bold flex items-center justify-center">
+                      {index + 1}
+                    </span>
+                    <div className="flex-1">
+                      <span className="text-sm font-medium text-[#e6eaf0]">{reason.label}</span>
+                      {reason.detail && <p className="text-sm text-[#8b95a3] mt-1">{reason.detail}</p>}
+                      <div className="flex items-center gap-2 mt-2 text-xs">
+                        <span className={`px-1.5 py-0.5 rounded ${
+                          reason.derived 
+                            ? "bg-purple-500/15 text-purple-400" 
+                            : "bg-blue-500/15 text-blue-400"
+                        }`}>
+                          {reason.derived ? "derived" : "received"}
+                        </span>
+                        <span className="text-[#6b7280]">{reason.source}</span>
+                        {reason.timestamp && (
+                          <span className="text-[#6b7280]">{reason.timestamp.slice(0, 16)}</span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -177,14 +218,37 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
           </div>
         )}
 
-        {/* ── Stats ───────────────────────────────────────────────────── */}
-        <div className="px-5 pt-3 pb-1">
-          <Row
-            label={fresh ? "Engine temperature" : "Last observed engine temperature"}
-            source="received"
-            value={engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
-            valueClass="font-mono text-sm text-[#e6eaf0]"
-          />
+        {/* ── Stats - Better organized ───────────────────────────────── */}
+        <div className="px-6 pt-4 pb-2">
+          <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-3">
+            Vehicle Telemetry
+          </h3>
+          
+          {/* Primary metrics - highlighted */}
+          <div className="grid grid-cols-2 gap-4 mb-4">
+            <div className={`rounded-xl p-4 border ${
+              (engineTemp ?? 0) > 100 
+                ? "bg-amber-500/10 border-amber-500/30" 
+                : "bg-[#111820] border-[#202832]"
+            }`}>
+              <div className="text-xs text-[#8b95a3] mb-1">Engine Temperature</div>
+              <div className={`text-2xl font-bold font-mono ${
+                (engineTemp ?? 0) > 100 ? "text-amber-400" : "text-[#e6eaf0]"
+              }`}>
+                {engineTemp != null ? `${engineTemp.toFixed(1)}°C` : "—"}
+              </div>
+              <div className="text-[10px] text-blue-400 mt-1">RECEIVED</div>
+            </div>
+            <div className="rounded-xl p-4 bg-[#111820] border border-[#202832]">
+              <div className="text-xs text-[#8b95a3] mb-1">Speed</div>
+              <div className="text-2xl font-bold font-mono text-[#e6eaf0]">
+                {v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
+              </div>
+              <div className="text-[10px] text-blue-400 mt-1">RECEIVED</div>
+            </div>
+          </div>
+
+          {/* Secondary metrics */}
           <Row
             label="Coolant temperature"
             source="received"
@@ -192,13 +256,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
             valueClass="font-mono"
           />
           <Row
-            label="Speed"
-            source="received"
-            value={v.speed_kmh != null ? `${v.speed_kmh.toFixed(0)} km/h` : "—"}
-            valueClass="font-mono"
-          />
-          <Row
-            label="Fuel"
+            label="Fuel level"
             source="received"
             value={v.fuel_level_pct != null ? `${v.fuel_level_pct.toFixed(0)}%` : "—"}
             valueClass="font-mono"
@@ -219,7 +277,6 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
             label="Tire pressure"
             source="received"
             value={tirePressureText(v.tire_pressure_psi)}
-            valueClass="text-[11px]"
           />
           <Row
             label="Observed GPS"
@@ -229,41 +286,50 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 ? `${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}`
                 : "—"
             }
-            valueClass="font-mono text-[11px]"
+            valueClass="font-mono"
           />
           <Row
             label="Attention reason"
             source="derived"
             value={v.cause || "No received rule crossed"}
-            valueClass="text-[#c7ced8]"
+            highlight={!!v.cause}
           />
           <Row
             label="Telemetry freshness"
             source="derived"
             value={freshness}
-            valueClass=""
           />
           <Row
-            label="Source"
+            label="Data source"
             source="received"
-            value={v.source === "received_telematics" ? "received telematics" : "unknown"}
-            valueClass=""
+            value={v.source === "received_telematics" ? "Received telematics" : "Unknown"}
           />
         </div>
 
-        <div className="px-5 pb-2 text-[10px] ui-muted">
-          received = field present in a datastream · derived = rule evaluated on received fields
+        <div className="px-6 pb-4">
+          <div className="flex items-center gap-4 text-xs text-[#6b7280]">
+            <span className="flex items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 text-[9px] font-bold">RECEIVED</span>
+              = field present in datastream
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-400 text-[9px] font-bold">DERIVED</span>
+              = rule evaluated on received fields
+            </span>
+          </div>
         </div>
 
         {/* ── Context streams from the Condense Data Simulator ─────────── */}
         {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).length > 0 && (
-          <div className="px-5 pb-2">
-            <div className="ui-kicker mb-2">Condense context streams</div>
-            <details className="ui-raised mb-2 rounded-md px-2.5 py-2">
-              <summary className="cursor-pointer text-[10px] text-[#c7ced8] hover:text-[#e6eaf0]">
-                Why the source IDs differ
+          <div className="px-6 pb-4">
+            <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-3">
+              Context Streams
+            </h3>
+            <details className="mb-4 rounded-lg bg-blue-500/5 border border-blue-500/20 px-4 py-3">
+              <summary className="cursor-pointer text-sm text-blue-400 font-medium hover:text-blue-300">
+                ℹ Why do source IDs differ?
               </summary>
-              <p className="mt-1.5 text-[10px] leading-relaxed ui-muted">
+              <p className="mt-3 text-sm leading-relaxed text-[#8b95a3]">
                 Each Condense simulator stream has its own asset pool. Fleet IDs are
                 learned from telemetry, with no fixed vehicle-count limit:{" "}
                 {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind])
@@ -277,12 +343,12 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                 simulator assets are demo associations, not proof of one physical vehicle.
               </p>
             </details>
-            <div className="space-y-2">
+            <div className="space-y-3">
               {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).map((kind) => {
                 const item = contexts[kind];
                 const itemFresh = isFresh(item.timestamp, now);
                 const attention = isAttention(item);
-                const color = attention ? "#d4a72c" : "#4f9e78";
+                const color = attention ? "#f59e0b" : "#22c55e";
                 const reasons = contextReasons(kind, item.metrics);
                 const keys: Record<string, string[]> = {
                   "vehicle-health": ["engine_temp_c", "coolant_temp_c", "oil_pressure_psi", "battery_voltage", "dtc_count"],
@@ -291,50 +357,64 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                   logistics: ["shipment_id", "delivery_priority", "package_count", "total_weight_kg"],
                 };
                 return (
-                  <div key={kind} className="ui-raised rounded-md p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-[#e6eaf0]">
+                  <div key={kind} className={`rounded-xl p-4 border ${
+                    attention 
+                      ? "bg-amber-500/10 border-amber-500/30" 
+                      : "bg-[#111820] border-[#202832]"
+                  }`}>
+                    <div className="flex items-center justify-between gap-3 mb-2">
+                      <span className="text-base font-semibold text-[#e6eaf0]">
                         {CONTEXT_KIND_LABEL[kind] ?? kind}
                       </span>
-                      <span className="flex items-center gap-1.5 text-[10px] ui-muted">
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
-                        {itemFresh ? "live" : "last observation"} · {attention ? "attention" : "nominal"}
+                      <span className={`flex items-center gap-2 px-2 py-1 rounded-full text-xs font-medium ${
+                        attention 
+                          ? "bg-amber-500/20 text-amber-400" 
+                          : "bg-green-500/20 text-green-400"
+                      }`}>
+                        <span 
+                          className="h-2 w-2 rounded-full" 
+                          style={{ background: color, boxShadow: `0 0 6px ${color}60` }} 
+                        />
+                        {itemFresh ? "Live" : "Last observation"} · {attention ? "Attention" : "Nominal"}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed ui-muted">{item.message}</p>
-                    <div className="mt-2 border-t ui-hairline pt-2 text-[10px] leading-relaxed ui-muted">
-                      <span className="text-[#c7ced8]">
-                        {attention ? "Why attention: " : "Why nominal: "}
+                    <p className="text-sm leading-relaxed text-[#c7ced8] mb-3">{item.message}</p>
+                    <div className="border-t border-[#202832] pt-3">
+                      <span className={`text-xs font-medium ${attention ? "text-amber-400" : "text-green-400"}`}>
+                        {attention ? "⚠ Why attention: " : "✓ Why nominal: "}
                       </span>
-                      {attention && reasons.length
-                        ? reasons.join(" · ")
-                        : contextNominalNote(kind)}
+                      <span className="text-xs text-[#8b95a3]">
+                        {attention && reasons.length
+                          ? reasons.join(" · ")
+                          : contextNominalNote(kind)}
+                      </span>
                     </div>
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-[10px] ui-muted hover:text-[#e6eaf0]">
-                        All observed fields
+                    <details className="mt-3">
+                      <summary className="cursor-pointer text-xs text-blue-400 hover:text-blue-300 font-medium">
+                        Show all observed fields
                       </summary>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
+                      <div className="mt-3 flex flex-wrap gap-2">
                         {(keys[kind] ?? [])
                           .filter((key) => item.metrics?.[key] != null)
                           .map((key) => (
                             <span
                               key={key}
-                              className="rounded border ui-hairline px-1.5 py-0.5 text-[10px] ui-muted"
+                              className="rounded-lg border border-[#202832] bg-[#0d1218] px-2 py-1 text-xs text-[#c7ced8]"
                             >
-                              {key.replace(/_/g, " ")}: {metricText(item.metrics[key])}
+                              <span className="text-[#6b7280]">{key.replace(/_/g, " ")}:</span>{" "}
+                              <span className="font-mono">{metricText(item.metrics[key])}</span>
                             </span>
                           ))}
                       </div>
                     </details>
-                    <div className="mt-1.5 text-[10px] text-[#5f6a78]">
+                    <div className="mt-3 text-xs text-[#6b7280]">
                       {contextMappingLine(item.source_asset_id, v.vehicle_name, item)}
                     </div>
                   </div>
                 );
               })}
             </div>
-            <p className="mt-2 text-[10px] text-[#5f6a78]">
+            <p className="mt-4 text-xs text-[#6b7280]">
               Context comes from the provided Condense Data Simulator. Slot mapping is a demo
               join only, not a claim that these assets are the same physical vehicle.
             </p>
@@ -342,22 +422,29 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         )}
 
         {/* ── Chart ───────────────────────────────────────────────────── */}
-        <div className="px-4 pb-4">
-          <div className="mb-2 mt-3 flex items-center justify-between">
-            <span className="ui-kicker">Engine temperature history</span>
-            <div className="text-[10px] ui-muted">
-              <span className="mr-1 inline-block h-0.5 w-4 align-middle bg-[#7aa7c7]" /> Received
+        <div className="px-6 pb-6">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide">
+              Engine Temperature History
+            </h3>
+            <div className="flex items-center gap-2 text-xs text-[#6b7280]">
+              <span className="inline-block h-1 w-6 rounded bg-blue-400" />
+              <span>Received readings</span>
             </div>
           </div>
 
-          <TemperatureChart history={history} />
+          <div className="rounded-xl bg-[#111820] border border-[#202832] p-4">
+            <TemperatureChart history={history} />
+          </div>
 
-          <p className="mt-1 text-center text-[11px] ui-muted">
-            {history.length} readings · {history.length > 1 ? ((history[history.length - 1].ts - history[0].ts) / 60_000).toFixed(1) : "0"} min observed
-          </p>
-          <p className="mt-1 text-center text-[10px] text-[#5f6a78]">
-            Received engine temperature only. No cargo setpoint or allowed range is inferred.
-          </p>
+          <div className="mt-3 flex items-center justify-between text-xs text-[#6b7280]">
+            <span>
+              {history.length} readings · {history.length > 1 ? ((history[history.length - 1].ts - history[0].ts) / 60_000).toFixed(1) : "0"} min observed
+            </span>
+            <span className="text-[10px]">
+              Received engine temperature only. No cargo setpoint inferred.
+            </span>
+          </div>
         </div>
       </div>
     </div>
