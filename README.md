@@ -81,9 +81,9 @@ Set `FLEET_SIZE`, `STOPS_PER_VEHICLE` and optionally `SIM_SEED` in `simulator/.e
 
 - **3D Globe view** — first load shows clustered vehicle counts on satellite imagery. Clusters are large at global zoom and smaller at regional zoom; cluster labels show the vehicle count and the number of affected vehicles when non-zero. Once you zoom past the regional threshold, the globe switches to individual vehicle markers (bounded to 200). Imagery comes from ArcGIS World Imagery, so no Cesium ion token is required. The camera starts with a global view and does not fly anywhere automatically.
 - **2D view** — switches to the 2D Leaflet map. Both views share the same fleet selector, live feed and selected-vehicle panel. There is no operator login or name field; the UI is intentionally minimal. Switching modes copies the current centre and zoom so it behaves like a theme change. Clicking an alert selects its vehicle and re-centres the active map.
-- **Sidebar** — Fleet, Alerts, History and Docs are fixed-width tabs with a shared scroll area, so new alerts cannot resize the page. Alerts is a live-only operations feed: it shows the current active severity for fresh vehicles and clears when the vehicle recovers or goes stale. Every fleet row has a **History →** shortcut. The History tab is the durable audit trail: it keeps telemetry, alerts, incidents, context and compliance records in SQLite across refreshes and restarts, with an **All vehicles** option in the picker. The picker itself does not move the map. The Docs tab has an **Export CSV** action for the current compliance evidence, including an empty export when no records have arrived yet.
+- **Sidebar** — Fleet, Alerts, Incidents, History and Docs share a fixed-width scroll area. Alerts is a current attention queue: old transitions do not expire while fresh measurements confirm an unresolved issue, including recovery. Every fleet row has a **History →** shortcut. History preserves measurements, transitions, context and reports in SQLite. Superseded sessions remain under Interrupted rather than being falsely resolved. Docs shows explicitly labelled draft/final reports, with CSV and print export.
 - **Selected vehicle** — the compact panel shows current temperature, setpoint, deviation, rate, speed and severity, with a **Details & chart →** action. The detail panel adds event-time temperature history, allowed-range shading, door intervals, suspected cause, incident duration and telemetry freshness. It also shows the latest v7 health, driver-safety, observed-zone and shipment context, with the original simulator asset id, its mapped fleet slot, and an explicit note that the join is for the demo only.
-- **GPS trails** — the map draws only the selected vehicle's observed breadcrumb trail in the current severity colour. Consecutive samples are connected only when they are close enough to be plausible; a distant jump breaks the trail instead of drawing a line across the map. The line does not claim the physical road path between readings. The official telematics feed does not publish planned routes, stops or destinations, so the API clears those fields explicitly and the UI does not invent them. Markers cluster when zoomed out; cluster counts include affected-vehicle totals. Invalid GPS points, large time gaps and vehicles whose newest event is older than 45 seconds are discarded, so stale IDs and old breadcrumbs cannot linger on the map. Derived trails are also cleared from SQLite on API restart because they are not durable facts.
+- **GPS trails** — only selected vehicles' observed breadcrumbs are drawn, with implausible jumps broken. These are not planned road routes. No stops or destinations are invented. Stale vehicles remain as Unknown with last-observed coordinates; they are not presented as fresh positions. Derived trails are cleared on API restart, while measurement and incident history remain.
 
 ### Reading the metrics
 
@@ -187,9 +187,9 @@ API health: http://localhost:8000/health
 | `FLEET_SIZE` | `5` | Number of generated demo vehicles |
 | `STOPS_PER_VEHICLE` | `4` | Internal waypoints per vehicle (not published as stops) |
 | `SIM_SEED` | — | Optional deterministic simulator seed |
-| `PROCESSOR_STATE_DB` | `coldchain_processor.sqlite3` | Processor durable state (persistent disk in Condense) |
+| `PROCESSOR_STATE_DB` | `/app/state/coldchain_processor.sqlite3` in Condense | Writable local cache, restored from retained Kafka checkpoints |
 | `CONTEXT_GROUP_ID` | `git-configure_condense-context-v7` | v7 consumer group (do not reuse v6) |
-| `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` | v7 observed-zone summary state (persistent disk) |
+| `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` | Local v7 summary cache; not guaranteed across container replacement |
 | `ACTIVE_VEHICLE_IDS` | `20101090,…,20101094` | Fleet ids used for synthetic stream correlation |
 | `API_STATE_DB` | `api/coldchain_api.sqlite3` | API durable state |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | API URL for dashboard |
@@ -229,10 +229,15 @@ API health: http://localhost:8000/health
 
 ## Limitations and next steps
 
+See [Operations and restart recovery](docs/operations.md) for current attention
+queues, interrupted sessions, draft/final reports and retention-bound Kafka
+checkpoint recovery. SQLite in the Condense container is now a local cache;
+long-term API history still needs durable hosting/backup.
+
 - The dedicated simulator generates internal waypoints for movement, but the dashboard never draws planned routes or destination markers. Telematics input retains its original GPS; neither source publishes depot/stop schedules. Real deployments need licensed cargo-temperature sensors rather than engine-temperature mapping.
-- The API keeps only fresh vehicles in the live fleet (45-second event-time window), but their persisted history and audit records survive stale-vehicle cleanup. Alerts clears stale or recovered events instead of replaying them as current.
+- Vehicle identities and history survive stale-vehicle handling. After 45 seconds without a measurement, a truck becomes Unknown rather than disappearing. Alert age never clears a still-observed unresolved issue.
 - Compliance documents are written to Kafka; a production system would archive them to object storage and generate signed PDFs.
-- The YAML is a conceptual design only; deploy the Python application with its shared module and a persistent volume using the platform's supported application mechanism.
+- The YAML is conceptual. Deploy the Python application with its shared module and a writable cache path. Retained Kafka checkpoints support container-replacement recovery without a Condense persistent volume.
 - Weather API enrichment (ambient temperature) is not yet wired — would improve root-cause accuracy for summer/winter scenarios.
 
 ## Event-time rules and durable incidents (v2)
@@ -241,9 +246,9 @@ API health: http://localhost:8000/health
 - Upper-limit predictions require a positive trend and estimated crossing within 10 minutes. Stale observations (over 45 seconds old) never support predictions. Duplicate and late measurements do not rewind keyed state.
 - An actual hot/cold excursion stays open through `recovering` until 30 seconds of contiguous, fresh readings remain within hysteresis margins. Mixed excursions preserve both minimum and maximum temperature and their original excursion type.
 - Telematics `engineTemp - 100` is explicitly labelled `synthetic_engine_temp_mapping`. Absent door and refrigeration observations remain unknown. Original GPS is retained; there is no implicit UK coordinate rewrite. Depots/stops are not inferred.
-- Stable incident IDs and full transitions are generated by the processor. Every telemetry update carries the current incident snapshot. The API persists vehicles, incidents, alerts, evidence and event-time chart history in SQLite, and mirrors ingest events into a durable audit table exposed at `GET /api/audit`. Browser refreshes do not reconstruct incidents from a truncated alert list.
+- Stable incident IDs and transitions come from the processor. Transport/checkpoints carry the last 128 transitions plus a total count; the API merges and retains the complete timeline alongside measurement history and audit. Draft reports update during an incident and finalise only after confirmed recovery.
 - The API clears planned route/stops and publishes only the recent observed GPS trail plus `route_source=gps_trail`. It exposes `/api/history` for chart samples and `/api/audit` for the durable audit trail.
-- `PROCESSOR_STATE_DB` defaults to `coldchain_processor.sqlite3` in the runner's working directory. `API_STATE_DB` defaults to `api/coldchain_api.sqlite3`. These local files are ignored by Git. Use **one processor replica and one API replica**, and persistent disks for both databases. SQLite is not distributed checkpointing.
+- SQLite files are ignored by Git. Use **one processor replica and one API replica**. The processor cache is recoverable from retained Kafka checkpoints; API history still needs durable disk/backup. Kafka retention and availability bound recovery, and SQLite is not distributed state. `API_GROUP_ID` defaults to the stable `<team-prefix>api-server` group to resume saved offsets across restarts.
 - Processor state and pending outputs are committed together. Outputs are delivered before Kafka offsets are committed; interrupted deliveries can replay stable IDs, which the API deduplicates. Do not run the local processor and the Condense application together.
 - The dashboard distinguishes its SSE connection from fresh telemetry. A vehicle without a measurement for 45 seconds is unknown/stale; stale vehicles, recovering vehicles, and cold excursions can never produce “All normal”.
 - On upgrade, stop old processors, redeploy the application with the shared module, restart the API, and refresh the dashboard. Historical Kafka records without v2 provenance have unverified causes/trends and are not used to reconstruct authoritative incidents. Existing SQLite history, incidents, alerts, context and evidence are backfilled into the audit table on API startup; in-memory state that was never persisted cannot be recovered automatically.

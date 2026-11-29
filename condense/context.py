@@ -4,10 +4,10 @@ This module is deliberately separate from coldchain.py (v6). It turns the four
 Condense Data Simulator streams into tagged context events without changing the
 temperature rules, and it never publishes planned routes, stops or depots.
 
-Correlation is a transparent synthetic index: the trailing number in each
-simulator asset id is mapped onto the five active fleet ids. The original
-asset id is preserved in every event so the demo never claims the streams came
-from the same physical vehicle.
+Vehicle IDs are discovered from telemetry, or supplied explicitly. Matching
+IDs are associated directly; unrelated simulator assets use a labelled demo
+index association only. The original asset ID is always preserved. These demo
+associations are NOT evidence of a shared physical vehicle or breach cause.
 """
 
 import hashlib
@@ -17,13 +17,7 @@ import re
 from datetime import datetime, timezone
 
 CONTEXT_SOURCE = "coldchain-context-v7"
-DEFAULT_ACTIVE_IDS = (
-    "20101090",
-    "20101091",
-    "20101092",
-    "20101093",
-    "20101094",
-)
+DEFAULT_ACTIVE_IDS = ()  # no fixed fleet or vehicle-count ceiling
 SOURCES = {
     "vehicle-health": "vehicle-health",
     "driver-behavior": "driver-behavior",
@@ -63,9 +57,11 @@ def normalize_timestamp(value) -> tuple[str, float]:
 def map_vehicle_id(asset_id, active_ids=DEFAULT_ACTIVE_IDS):
     """Deterministically map a simulator asset id onto an active fleet id."""
     ids = list(active_ids)
-    if not ids:
-        raise ValueError("No active vehicle ids configured")
-    text = str(asset_id or "")
+    text = str(asset_id or "").strip()
+    if not text:
+        raise ValueError("Missing asset id")
+    if not ids or text in ids:
+        return text
     match = re.search(r"(\d+)$", text)
     if match:
         index = (int(match.group(1)) - 1) % len(ids)
@@ -254,19 +250,42 @@ class ContextRules:
     """Stateful, side-effect-free mapping from raw context payloads to alerts."""
 
     def __init__(self, active_ids=DEFAULT_ACTIVE_IDS):
-        self.active_ids = list(active_ids)
+        self.active_ids = list(dict.fromkeys(str(vid).strip() for vid in active_ids if str(vid).strip()))
         self.state = {}
+
+    def observe_fleet(self, raw):
+        """Learn every ID from input telemetry; context never invents a fleet."""
+        if not isinstance(raw, dict):
+            return
+        ids = raw.get("fleet_ids")
+        if not isinstance(ids, list):
+            ids = []
+        vid = raw.get("vehicle_id", raw.get("vehicleId"))
+        candidates = [*ids, vid]
+        known = list(dict.fromkeys([*self.active_ids, *self.state.get("discovered_vehicle_ids", [])]))
+        for candidate in candidates:
+            if candidate is None or isinstance(candidate, bool):
+                continue
+            identity = str(candidate).strip()
+            if identity and identity not in known:
+                known.append(identity)
+        # Consistent ordering makes the demo association reproducible for a fleet.
+        self.active_ids = sorted(known)
+        self.state["discovered_vehicle_ids"] = self.active_ids
 
     def process(self, source, raw):
         if source not in SOURCES:
             raise ValueError(f"Unsupported context source: {source}")
         if not isinstance(raw, dict):
             raise ValueError("Expected JSON object")
-        asset_id = raw.get("asset_id") or raw.get("device_id")
+        asset_id = raw.get("asset_id") or raw.get("device_id") or raw.get("vehicle_id") or raw.get("vehicleId")
         if not asset_id:
             raise ValueError("Missing asset id")
+        asset_id = str(asset_id).strip()
         timestamp, seconds = normalize_timestamp(raw.get("timestamp"))
-        vehicle_id = map_vehicle_id(asset_id, self.active_ids)
+        reported_id = str(raw.get("vehicle_id", raw.get("vehicleId", ""))).strip()
+        direct_match = reported_id in self.active_ids or asset_id in self.active_ids
+        vehicle_id = reported_id if reported_id in self.active_ids else map_vehicle_id(asset_id, self.active_ids)
         key = f"summary:{source}:{vehicle_id}"
 
         if source == "vehicle-health":
@@ -291,4 +310,13 @@ class ContextRules:
             source, raw, asset_id, timestamp, seconds, vehicle_id,
             metrics, message, severity,
         )
+        method = ("matching_vehicle_id" if direct_match else
+                  "synthetic_stream_index" if self.active_ids else "unassociated_source_asset")
+        association = {
+            "correlation_method": method,
+            "correlation_slot_count": len(self.active_ids),
+            "correlation_slot": self.active_ids.index(vehicle_id) + 1 if vehicle_id in self.active_ids else None,
+        }
+        event.update(association)
+        event["context"].update(association)
         return [json.loads(json.dumps(event, allow_nan=False))]

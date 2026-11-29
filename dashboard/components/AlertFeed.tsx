@@ -10,7 +10,9 @@ import type {
   Vehicle,
   VehicleContext,
 } from "../app/page";
-import { isLiveAlert } from "../lib/status";
+import { isFresh } from "../lib/status";
+import { buildActiveAlerts } from "../lib/alerts";
+import { incidentReports } from "../lib/reports";
 import {
   CONTEXT_KIND_LABEL,
   CONTEXT_KIND_ORDER,
@@ -64,6 +66,8 @@ const COMPLIANCE_COLUMNS: Array<{
   value: (doc: ComplianceDoc, contexts: ContextsByVehicle) => unknown;
 }> = [
   { label: "Evidence ID",        value: (d) => d.evidence_id },
+  { label: "Report Status",      value: (d) => d.document_status ?? "final" },
+  { label: "Incident Status",    value: (d) => d.incident_status ?? "resolved" },
   { label: "Incident ID",        value: (d) => d.incident_id ?? "" },
   { label: "Vehicle",            value: (d) => d.vehicle_name },
   { label: "Vehicle ID",         value: (d) => d.vehicle_id },
@@ -94,7 +98,11 @@ const COMPLIANCE_COLUMNS: Array<{
   { label: "Peak Temperature °C", value: (d) => d.peak_temperature },
   {
     label: "Max Deviation °C",
-    value: (d) => Math.abs(d.peak_temperature - d.setpoint_celsius).toFixed(1),
+    value: (d) => {
+      const temperatures = [d.min_temperature, d.max_temperature, d.peak_temperature]
+        .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+      return temperatures.length ? Math.max(...temperatures.map((value) => Math.abs(value - d.setpoint_celsius))).toFixed(1) : "";
+    },
   },
   { label: "Observed Min °C",    value: (d) => d.min_temperature ?? d.observed_min_temperature ?? "" },
   { label: "Observed Max °C",    value: (d) => d.max_temperature ?? d.observed_max_temperature ?? "" },
@@ -325,7 +333,10 @@ function AlertCard({
         <span className="text-xs font-bold" style={{ color }}>
           {label}
         </span>
-        <span className="text-xs text-gray-500">{relativeTime(alert.timestamp)}</span>
+        <span className="text-xs text-gray-400 text-right">
+          Started {relativeTime(alert.timestamp)}<br />
+          Updated {relativeTime(alert.updated_at ?? alert.timestamp)}
+        </span>
       </div>
 
       <div className="text-sm font-semibold">{alert.vehicle_name}</div>
@@ -362,7 +373,9 @@ function IncidentCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const resolved = incident.status === "resolved";
-  const color = resolved
+  const interrupted = incident.status === "interrupted";
+  const freshEvidence = isFresh(incident.last_event_time, now);
+  const color = resolved || interrupted
     ? "#6b7280"
     : SEVERITY_COLOR[incident.severity] ?? "#9ca3af";
   const elapsed = timestampValue(incident.end_time ?? incident.last_event_time) || now;
@@ -379,7 +392,7 @@ function IncidentCard({
     ? incident.min_temperature
     : incident.max_temperature;
   const durationMs = start
-    ? ((timestampValue(incident.end_time ?? incident.last_event_time) || now) - start) * 1000
+    ? ((incident.status === "open" && freshEvidence ? now : timestampValue(incident.end_time ?? incident.last_event_time)) - start)
     : null;
 
   return (
@@ -410,26 +423,28 @@ function IncidentCard({
               : "bg-orange-900/40 text-orange-300"
           }`}
         >
-          {resolved ? "RESOLVED" : "OPEN"}
+          {resolved ? "RESOLVED" : interrupted ? "INTERRUPTED" : freshEvidence ? "OPEN" : "OPEN · STALE"}
         </span>
       </button>
 
       {/* Key metrics */}
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="bg-gray-900/50 rounded p-1.5">
-          <div className="text-[10px] text-gray-500 uppercase tracking-wide">Peak temp</div>
+            <div className="text-[10px] text-gray-500 uppercase tracking-wide">Observed range</div>
           <div className="text-sm font-bold" style={{ color: peakTemp != null ? (peakTemp > (incident.setpoint_celsius ?? -20) + 2 ? SEVERITY_COLOR.active_breach : SEVERITY_COLOR.cold_breach) : "#9ca3af" }}>
-            {peakTemp != null ? `${peakTemp.toFixed(1)}°C` : "—"}
+              {incident.min_temperature != null && incident.max_temperature != null
+                ? `${incident.min_temperature.toFixed(1)} to ${incident.max_temperature.toFixed(1)}°C`
+                : peakTemp != null ? `${peakTemp.toFixed(1)}°C` : "—"}
           </div>
           <div className="text-[10px] text-gray-500">set {incident.setpoint_celsius ?? -20}°C</div>
         </div>
         <div className="bg-gray-900/50 rounded p-1.5">
-          <div className="text-[10px] text-gray-500 uppercase tracking-wide">Duration</div>
+            <div className="text-[10px] text-gray-500 uppercase tracking-wide">{freshEvidence && !resolved && !interrupted ? "Elapsed" : "Observed span"}</div>
           <div className="text-sm font-bold text-white">
-            {durationMs != null && durationMs > 0 ? duration(durationMs / 1000) : "—"}
+              {durationMs != null && durationMs >= 0 ? duration(durationMs) : "—"}
           </div>
           <div className="text-[10px] text-gray-500">
-            {resolved ? "total" : "ongoing"}
+              {resolved ? "recorded" : interrupted ? "recovery unverified" : freshEvidence ? "ongoing session" : "at last observation"}
           </div>
         </div>
         <div className="bg-gray-900/50 rounded p-1.5">
@@ -443,6 +458,8 @@ function IncidentCard({
           <div className="text-[10px] text-gray-500">{events.length} transitions</div>
         </div>
       </div>
+
+      {incident.status_reason && <p className="text-xs text-gray-400">{incident.status_reason}</p>}
 
       {/* Cause */}
       <div className="text-xs text-gray-300">
@@ -540,7 +557,10 @@ function ComplianceCard({ doc }: { doc: ComplianceDoc }) {
   return (
     <div className="p-3 rounded-lg border bg-purple-900/20 border-purple-800 space-y-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-bold text-purple-300">INCIDENT EVIDENCE</span>
+          <span className="text-xs font-bold text-purple-300">INCIDENT REPORT</span>
+          <span className={`text-xs font-bold ${doc.document_status === "draft" ? "text-yellow-300" : "text-green-300"}`}>
+            {doc.document_status === "draft" ? "DRAFT" : "FINAL"}
+          </span>
         <span
           className={`text-xs font-bold ${RISK_COLOR[doc.regulatory_risk] ?? "text-gray-400"}`}
         >
@@ -556,6 +576,9 @@ function ComplianceCard({ doc }: { doc: ComplianceDoc }) {
         Suspected cause:{" "}
         <span className="text-white">{doc.cause?.replace(/_/g, " ")}</span>
       </div>
+      {doc.document_status === "draft" && <div className="text-xs text-yellow-200">
+        {doc.incident_status === "interrupted" ? "Processing session interrupted; recovery not verified." : "Incident is ongoing. No confirmed recovery yet."}
+      </div>}
       {doc.simulated && (
         <div className="text-xs text-blue-300">Synthetic demo · not certified compliance</div>
       )}
@@ -571,7 +594,7 @@ function ComplianceCard({ doc }: { doc: ComplianceDoc }) {
         <div className="text-xs text-gray-400 space-y-0.5 font-mono bg-gray-950/50 p-2 rounded">
           <div>ID: {doc.evidence_id}</div>
           <div>Start: {new Date(doc.breach_start).toLocaleString()}</div>
-          <div>End: {new Date(doc.breach_end).toLocaleString()}</div>
+          <div>End: {doc.breach_end ? new Date(doc.breach_end).toLocaleString() : "Not confirmed"}</div>
           <div>
             Peak: {doc.peak_temperature?.toFixed(1) ?? "—"}°C (setpoint{" "}
             {doc.setpoint_celsius}°C)
@@ -750,14 +773,14 @@ function printVehicleReport(
             ? ((new Date(e.breach_end).getTime() - new Date(e.breach_start).getTime()) / 60_000).toFixed(1)
             : null;
         return `<div class="ev">
-          <div class="ev-title">Regulatory Evidence &mdash; ${e.evidence_id}</div>
+          <div class="ev-title">Incident Report &mdash; ${escapeHtml(e.evidence_id)} (${e.document_status === "draft" ? "DRAFT — recovery not confirmed" : "FINAL"})</div>
           <table><tbody>
-            <tr><td>Excursion period</td><td>${e.breach_start ?? "—"} &rarr; ${e.breach_end ?? "—"}</td></tr>
+            <tr><td>Observation period</td><td>${escapeHtml(e.breach_start ?? "—")} &rarr; ${escapeHtml(e.breach_end ?? "Recovery not confirmed")}</td></tr>
             ${evDurMin ? `<tr><td>Duration</td><td>${evDurMin} min</td></tr>` : ""}
             <tr><td>Peak temperature</td><td>${e.peak_temperature?.toFixed(1) ?? "—"}°C</td></tr>
             <tr><td>Allowed range</td><td>${e.min_allowed_celsius ?? setpt - 5}°C to ${e.max_allowed_celsius ?? setpt + 2}°C</td></tr>
-            <tr><td>Regulatory risk</td><td><strong>${e.regulatory_risk}</strong></td></tr>
-            <tr><td>Suspected cause</td><td>${(e.cause ?? "").replace(/_/g, " ")}</td></tr>
+            <tr><td>Regulatory risk</td><td><strong>${escapeHtml(e.regulatory_risk)}</strong></td></tr>
+            <tr><td>Suspected cause</td><td>${escapeHtml((e.cause ?? "").replace(/_/g, " "))}</td></tr>
           </tbody></table>
         </div>`;
       }).join("");
@@ -777,14 +800,14 @@ function printVehicleReport(
 
       return `<div class="incident ${isResolved ? "resolved" : "open"}">
         <div class="inc-header">
-          <span class="inc-id">${inc.incident_id}</span>
-          <span class="badge ${isResolved ? "badge-resolved" : "badge-open"}">${isResolved ? "RESOLVED" : "OPEN"}</span>
+          <span class="inc-id">${escapeHtml(inc.incident_id)}</span>
+          <span class="badge ${isResolved ? "badge-resolved" : "badge-open"}">${isResolved ? "RESOLVED" : inc.status === "interrupted" ? "INTERRUPTED — recovery unverified" : "OPEN"}</span>
         </div>
         <table><tbody>
           <tr><td>Type</td><td>${inc.excursion_type ? inc.excursion_type.charAt(0).toUpperCase() + inc.excursion_type.slice(1) + " excursion" : "Pre-breach warning"}</td></tr>
-          <tr><td>Cargo</td><td>${cargoLabel(inc.cargo_type)}</td></tr>
-          <tr><td>Started</td><td>${inc.breach_start ?? inc.start_time ?? "—"}</td></tr>
-          ${isResolved ? `<tr><td>Ended</td><td>${inc.end_time ?? "—"}</td></tr>` : ""}
+          <tr><td>Cargo</td><td>${escapeHtml(cargoLabel(inc.cargo_type))}</td></tr>
+          <tr><td>Started</td><td>${escapeHtml(inc.breach_start ?? inc.start_time ?? "—")}</td></tr>
+          ${isResolved ? `<tr><td>Ended</td><td>${escapeHtml(inc.end_time ?? "—")}</td></tr>` : ""}
           <tr><td>Duration</td><td>${durationMin ? durationMin + " min" : isResolved ? "—" : "ongoing"}</td></tr>
           <tr><td>Peak temperature</td><td>${peakTemp != null ? peakTemp.toFixed(1) + "°C" : "—"}${deviation ? ` (${deviation}°C from ${setpt}°C setpoint)` : ""}</td></tr>
           <tr><td>Range observed</td><td>Min ${inc.min_temperature?.toFixed(1) ?? "—"}°C &middot; Max ${inc.max_temperature?.toFixed(1) ?? "—"}°C</td></tr>
@@ -798,7 +821,7 @@ function printVehicleReport(
     .join("");
 
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
-<title>Cold Chain Report &mdash; ${vehicleName}</title>
+<title>Cold Chain Report &mdash; ${escapeHtml(vehicleName)}</title>
 <style>
   body{font-family:Arial,sans-serif;font-size:11pt;color:#000;margin:2cm;}
   h1{font-size:16pt;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:4px;}
@@ -824,8 +847,8 @@ function printVehicleReport(
   .ev-title{font-weight:bold;font-size:9pt;letter-spacing:.5px;margin-bottom:6px;color:#444;}
   @media print{body{margin:1cm;}.incident{page-break-inside:avoid;}}
 </style></head><body>
-<h1>Cold Chain Compliance Report</h1>
-<div class="meta"><strong>${vehicleName}</strong> (ID: ${vehicleId})<br>Generated: ${dateStr}</div>
+<h1>Cold Chain Incident Report</h1>
+<div class="meta"><strong>${escapeHtml(vehicleName)}</strong> (ID: ${escapeHtml(vehicleId)})<br>Generated: ${dateStr}<br>Draft reports do not confirm recovery. This report is not certified regulatory compliance.</div>
 <div class="summary"><h2>Summary</h2><table><tbody>
   <tr><td>Total incidents</td><td>${vehicleIncidents.length}</td></tr>
   <tr><td>Open</td><td>${openCount}</td></tr>
@@ -869,7 +892,7 @@ export default function AlertFeed({
   canShowAllNormal = false,
 }: AlertFeedProps) {
   const [tab, setTab] = useState<TabKey>("fleet");
-  const [showResolved, setShowResolved] = useState(false);
+  const [incidentFilter, setIncidentFilter] = useState<"open" | "resolved" | "interrupted">("open");
   const [historyVehicleId, setHistoryVehicleId] = useState("");
   const [docsVehicleFilter, setDocsVehicleFilter] = useState("");
   const [now, setNow] = useState(Date.now());
@@ -909,21 +932,8 @@ export default function AlertFeed({
   // Alerts is a live operations feed, not the durable record. An alert is
   // shown only while its vehicle is fresh and still reports the same active
   // severity; resolved and superseded events stay in History / Incidents / Docs.
-  const liveAlerts = alerts
-    .filter(
-      (a) =>
-        a.source !== "coldchain-context-v7" &&
-        !a.context_kind &&
-        isLiveAlert(
-          a,
-          vehicles.find((v) => v.vehicle_id === a.vehicle_id),
-          now,
-        )
-    )
-    .sort((a, b) => timestampValue(b.timestamp) - timestampValue(a.timestamp))
-    .filter(
-      (a, i, arr) => arr.findIndex((other) => other.vehicle_id === a.vehicle_id) === i
-    );
+  const liveAlerts = buildActiveAlerts(vehicles, incidents, alerts, now);
+  const reports = incidentReports(incidents, compliance);
   const openIncidents = incidents.filter((i) => i.status === "open");
   const allNormal = canShowAllNormal && vehicles.length > 0 && vehicles.every(
     (v) => v.severity === "normal"
@@ -1001,26 +1011,26 @@ export default function AlertFeed({
       color: "bg-orange-700",
     },
     { key: "history", label: "History" },
-    { key: "docs", label: "Docs", count: compliance.length, color: "bg-purple-700" },
+    { key: "docs", label: "Docs", count: reports.length, color: "bg-purple-700" },
   ];
 
   const visibleIncidents = incidents
-    .filter((i) => (showResolved ? i.status === "resolved" : i.status === "open"))
+    .filter((i) => i.status === incidentFilter)
     .sort((a, b) => timestampValue(b.last_event_time) - timestampValue(a.last_event_time));
 
   // Docs tab — per-vehicle filter
   const docsVehicles = useMemo(() => {
     const ids = new Set([
       ...incidents.map((i) => i.vehicle_id),
-      ...compliance.map((c) => c.vehicle_id),
+      ...reports.map((c) => c.vehicle_id),
     ]);
     return vehicles.filter((v) => ids.has(v.vehicle_id));
   }, [vehicles, incidents, compliance]);
 
   const docsSelectedVehicle = docsVehicles.find((v) => v.vehicle_id === docsVehicleFilter);
   const filteredCompliance = docsVehicleFilter
-    ? compliance.filter((c) => c.vehicle_id === docsVehicleFilter)
-    : compliance;
+    ? reports.filter((c) => c.vehicle_id === docsVehicleFilter)
+    : reports;
   const filteredIncidents = docsVehicleFilter
     ? incidents.filter((i) => i.vehicle_id === docsVehicleFilter)
     : incidents;
@@ -1091,8 +1101,8 @@ export default function AlertFeed({
         {tab === "alerts" && (
           <>
             <p className="text-[10px] leading-relaxed text-gray-500">
-              Live temperature transitions only. Resolved and superseded events are
-              kept in History, Incidents and Docs.
+              Current unresolved temperature issues. Cards update with telemetry;
+              older transitions remain in History. An issue does not expire by age.
             </p>
             {liveAlerts.length === 0 && (
               <p className="text-gray-500 text-xs text-center py-8">No live alerts</p>
@@ -1107,21 +1117,24 @@ export default function AlertFeed({
           <>
             <div className="flex gap-2 p-1 text-[11px]">
               <button
-                onClick={() => setShowResolved(false)}
-                className={showResolved ? "text-gray-400" : "text-blue-300"}
+                onClick={() => setIncidentFilter("open")}
+                className={incidentFilter === "open" ? "text-blue-300" : "text-gray-400"}
               >
                 Open
               </button>
               <button
-                onClick={() => setShowResolved(true)}
-                className={showResolved ? "text-blue-300" : "text-gray-400"}
+                onClick={() => setIncidentFilter("resolved")}
+                className={incidentFilter === "resolved" ? "text-blue-300" : "text-gray-400"}
               >
                 Resolved history
+              </button>
+              <button onClick={() => setIncidentFilter("interrupted")} className={incidentFilter === "interrupted" ? "text-blue-300" : "text-gray-400"}>
+                Interrupted sessions
               </button>
             </div>
             {visibleIncidents.length === 0 && (
               <p className="text-gray-400 text-xs text-center py-8">
-                No {showResolved ? "resolved" : "open"} incidents
+                No {incidentFilter} incidents
               </p>
             )}
             {visibleIncidents.map((incident) => (
@@ -1190,7 +1203,7 @@ export default function AlertFeed({
             <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-gray-800 bg-gray-900 px-3 py-2 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[10px] font-bold tracking-widest text-purple-300">
-                  INCIDENT EVIDENCE
+                  INCIDENT REPORTS
                 </div>
                 <div className="flex gap-1">
                   <button
@@ -1233,13 +1246,13 @@ export default function AlertFeed({
                 onChange={(e) => setDocsVehicleFilter(e.target.value)}
                 className="w-full rounded border border-gray-700 bg-gray-800 px-2 py-1 text-xs text-white"
               >
-                <option value="">All vehicles ({compliance.length} records)</option>
+                <option value="">All vehicles ({reports.length} reports)</option>
                 {docsVehicles.map((v) => {
-                  const count = compliance.filter((c) => c.vehicle_id === v.vehicle_id).length;
+                  const count = reports.filter((c) => c.vehicle_id === v.vehicle_id).length;
                   const incCount = incidents.filter((i) => i.vehicle_id === v.vehicle_id).length;
                   return (
                     <option key={v.vehicle_id} value={v.vehicle_id}>
-                      {v.vehicle_name} — {incCount} incidents, {count} evidence records
+                      {v.vehicle_name} — {incCount} incidents, {count} reports
                     </option>
                   );
                 })}
@@ -1255,7 +1268,7 @@ export default function AlertFeed({
             {filteredCompliance.length === 0 && filteredIncidents.length > 0 && (
               <p className="text-gray-500 text-xs text-center py-4">
                 {filteredIncidents.length} incident{filteredIncidents.length !== 1 ? "s" : ""} recorded —
-                evidence sealed when excursion resolves.
+                draft reports update during the incident; final reports follow confirmed recovery.
                 <br />
                 Use <strong>Print report</strong> to export full incident details.
               </p>

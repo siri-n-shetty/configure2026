@@ -5,6 +5,9 @@ export interface ContextItem {
   message: string;
   severity: string;
   metrics: Record<string, unknown>;
+  correlation_method?: string;
+  correlation_slot?: number | null;
+  correlation_slot_count?: number;
 }
 
 export type ContextMap = Record<string, ContextItem>;
@@ -24,20 +27,26 @@ export const CONTEXT_KIND_LABEL: Record<string, string> = {
   logistics: "Shipment context",
 };
 
-export const FLEET_SLOT_COUNT = 5;
-
-/** Same modulo rule used by the v7 transform to join simulator asset pools. */
-export function simulatorSlot(assetId: string | null | undefined): number | null {
+/** Optional demo slot calculation: never assume a fixed fleet size. */
+export function simulatorSlot(assetId: string | null | undefined, fleetSize?: number): number | null {
+  if (!fleetSize || !Number.isInteger(fleetSize) || fleetSize < 1) return null;
   const match = /(?:^|\D)(\d+)$/.exec(String(assetId ?? ""));
   if (!match) return null;
-  return ((Number(match[1]) - 1) % FLEET_SLOT_COUNT) + 1;
+  return ((Number(match[1]) - 1) % fleetSize) + 1;
 }
 
-export function contextMappingLine(assetId: string, vehicleName: string): string {
-  const slot = simulatorSlot(assetId);
-  return slot == null
-    ? `Condense simulator asset ${assetId} · mapped to ${vehicleName}`
-    : `Condense simulator asset ${assetId} · slot ${slot}/${FLEET_SLOT_COUNT} → ${vehicleName}`;
+export function contextMappingLine(assetId: string, vehicleName: string, context?: ContextItem): string {
+  if (context?.correlation_method === "matching_vehicle_id") {
+    return `Source asset ${assetId} · matching reported vehicle ID → ${vehicleName}`;
+  }
+  if (context?.correlation_method === "unassociated_source_asset") {
+    return `Independent source asset ${assetId} · no fleet association`;
+  }
+  const slot = context?.correlation_slot;
+  const count = context?.correlation_slot_count;
+  return slot && count
+    ? `Condense simulator asset ${assetId} · demo slot ${slot}/${count} → ${vehicleName}`
+    : `Condense simulator asset ${assetId} · demo association → ${vehicleName}`;
 }
 
 function finite(value: unknown): number | null {

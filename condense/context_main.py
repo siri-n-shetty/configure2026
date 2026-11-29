@@ -80,8 +80,11 @@ def main():
 
     rules = ContextRules(active_ids)
     rules.state = load_state(state_file)
+    rules.observe_fleet({})  # restore discovered IDs; configured IDs are seeds, not a cap
+    fleet_topic = f"{prefix}cold-chain.temperature"
     consumer = KafkaConsumer(
         *[f"{prefix}cold-chain.{suffix}" for suffix in RAW_SUFFIXES],
+        fleet_topic,
         **config,
         group_id=group_id,
         auto_offset_reset=offset_reset,
@@ -116,7 +119,11 @@ def main():
                     source = message.topic.rsplit("-raw", 1)[0].rsplit(".", 1)[-1]
                     try:
                         raw = json.loads(message.value.decode())
-                        events = rules.process(source, raw)
+                        if message.topic == fleet_topic:
+                            rules.observe_fleet(raw)
+                            events = []
+                        else:
+                            events = rules.process(source, raw)
                         for event in events:
                             producer.send(
                                 alerts_topic,

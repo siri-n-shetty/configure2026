@@ -9,7 +9,8 @@ import {
 import type { ComponentType, Ref } from "react";
 import AlertFeed from "../components/AlertFeed";
 import VehicleDetailPanel from "../components/VehicleDetailPanel";
-import { canShowAllNormal } from "../lib/status";
+import { canShowAllNormal, isFresh, mergeLatest } from "../lib/status";
+import { reconcileIncidentView } from "../lib/alerts";
 import { cargoLabel } from "../lib/labels";
 import type { GlobeMapHandle } from "../components/GlobeMap";
 import type { VehicleMapHandle } from "../components/VehicleMap";
@@ -74,7 +75,8 @@ export interface Incident {
   start_time: string;
   last_event_time: string;
   end_time: string | null;
-  status: "open" | "resolved";
+  status: "open" | "resolved" | "interrupted";
+  status_reason?: string;
   severity: string;
   excursion_type: "hot" | "cold" | "mixed" | null;
   breach_start: string | null;
@@ -137,6 +139,9 @@ export interface VehicleContext {
   message: string;
   severity: string;
   metrics: Record<string, unknown>;
+  correlation_method?: string;
+  correlation_slot?: number | null;
+  correlation_slot_count?: number;
 }
 
 export type AuditKind = "telemetry" | "alert" | "incident" | "context" | "compliance";
@@ -155,6 +160,8 @@ export interface Alert {
   vehicle_name: string;
   cargo_type: string;
   timestamp: string;
+  updated_at?: string;
+  incident_id?: string;
   severity: string;
   cause: string;
   current_temp?: number | null;
@@ -178,8 +185,11 @@ export interface ComplianceDoc {
   cargo_type: string;
   timestamp: string;
   breach_start: string;
-  breach_end: string;
-  peak_temperature: number;
+  breach_end: string | null;
+  document_status?: "draft" | "final";
+  incident_status?: string;
+  status_reason?: string;
+  peak_temperature: number | null;
   observed_min_temperature?: number | null;
   observed_max_temperature?: number | null;
   excursion_type?: string;
@@ -348,7 +358,7 @@ function SelectedVehiclePanel({
             ? "#f97316"
             : vehicle.severity === "warning"
               ? "#eab308"
-              : "#22c55e";
+              : vehicle.severity === "normal" ? "#22c55e" : "#9ca3af";
 
   return (
     <div className="absolute right-3 top-3 z-[1100] w-60 rounded-xl border border-gray-700 bg-gray-950/95 p-3 text-xs shadow-2xl">
@@ -367,7 +377,7 @@ function SelectedVehiclePanel({
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-y-2">
-        <span className="text-gray-500">Temperature</span>
+        <span className="text-gray-500">{vehicle.severity === "unknown" ? "Last observed temperature" : "Temperature"}</span>
         <span className="text-right font-mono font-semibold" style={{ color }}>
           {vehicle.temperature_celsius?.toFixed(1) ?? "—"}°C
         </span>
@@ -425,6 +435,11 @@ export default function Dashboard() {
     Record<string, Record<string, VehicleContext>>
   >({});
   const [connected, setConnected] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [streamStatus, setStreamStatus] = useState<{
+    kafka_status: string; last_received_at: string | null; last_event_time: string | null;
+  } | null>(null);
+  const snapshotSeen = useRef(false);
   const [view, setView] = useState<"globe" | "map">("globe");
   const globeMapRef = useRef<GlobeMapHandle>(null);
   const flatMapRef = useRef<VehicleMapHandle>(null);
@@ -434,6 +449,11 @@ export default function Dashboard() {
   );
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [focusNonce, setFocusNonce] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // REST first load makes the demo render immediately; SSE then keeps it live.
   useEffect(() => {
@@ -455,7 +475,7 @@ export default function Dashboard() {
       fetchJson<AuditEvent[]>("/api/audit"),
     ])
       .then(([vs, ins, as, cs, hist, ctx, auditEvents]) => {
-        if (!active) return;
+        if (!active || snapshotSeen.current) return;
         setVehicles(vs);
         setIncidents(ins);
         setAlerts(as);
@@ -488,7 +508,8 @@ export default function Dashboard() {
     };
 
     es.onmessage = (e: MessageEvent) => {
-      const event = JSON.parse(e.data) as { type: string; data: unknown };
+      let event: { type: string; data: unknown };
+      try { event = JSON.parse(e.data); } catch { return; }
 
       if (event.type === "snapshot") {
         const snap = event.data as {
@@ -500,7 +521,9 @@ export default function Dashboard() {
           temp_history?: Record<string, TelemetrySample[]>;
           contexts?: Record<string, Record<string, VehicleContext>>;
           audit?: AuditEvent[];
+          stream_status?: typeof streamStatus;
         };
+        snapshotSeen.current = true;
         setVehicles(snap.vehicles ?? []);
         setIncidents(snap.incidents ?? []);
         setAlerts(snap.alerts ?? []);
@@ -508,6 +531,12 @@ export default function Dashboard() {
         setHistory(snap.history ?? snap.temp_history ?? {});
         setContexts(snap.contexts ?? {});
         setAudit(snap.audit ?? []);
+        setStreamStatus(snap.stream_status ?? null);
+        return;
+      }
+
+      if (event.type === "stream_status") {
+        setStreamStatus(event.data as typeof streamStatus);
         return;
       }
 
@@ -516,21 +545,13 @@ export default function Dashboard() {
         if (!v.vehicle_id || v.temperature_celsius == null) {
           return;
         }
-        setVehicles((prev) => {
-          const idx = prev.findIndex((x) => x.vehicle_id === v.vehicle_id);
-          if (idx >= 0) {
-            const next = [...prev];
-            next[idx] = { ...next[idx], ...v };
-            return next;
-          }
-          return [...prev, v];
-        });
+        setVehicles((prev) => mergeLatest(prev, [v], (row) => row.vehicle_id, (row) => row.last_updated));
 
         setHistory((prev) => {
           const sample = telemetrySample(v);
           const existing = prev[v.vehicle_id] ?? [];
           const last = existing[existing.length - 1];
-          if (last?.timestamp === sample.timestamp) return prev;
+          if (!sample.timestamp || existing.some((row) => row.timestamp === sample.timestamp)) return prev;
 
           // A new simulator run generates a new fleet; do not mix old samples.
           const base =
@@ -539,46 +560,35 @@ export default function Dashboard() {
               : existing;
           return {
             ...prev,
-            [v.vehicle_id]: [...base, sample].slice(-120),
+            [v.vehicle_id]: [...base, sample].sort((a, b) => Date.parse(a.timestamp ?? "") - Date.parse(b.timestamp ?? "")).slice(-120),
           };
         });
         appendAudit("telemetry", v as unknown as Record<string, unknown>);
         return;
       }
 
-      if (event.type === "vehicles_removed") {
+      if (event.type === "vehicles_removed" || event.type === "vehicles_stale") {
         const removed = new Set(
           (event.data as { vehicle_ids?: string[] }).vehicle_ids ?? []
         );
         if (removed.size) {
-          setVehicles((prev) => prev.filter((v) => !removed.has(v.vehicle_id)));
-          setSelectedVehicleId((current) =>
-            current && removed.has(current) ? null : current
-          );
+          setVehicles((prev) => prev.map((v) => removed.has(v.vehicle_id) ? { ...v, severity: "unknown", trend_ready: false } : v));
         }
         return;
       }
 
       if (event.type === "incidents") {
         const incident = event.data as Incident;
-        setIncidents((prev) => {
-          const idx = prev.findIndex(
-            (i) => i.incident_id === incident.incident_id
-          );
-          if (idx >= 0) {
-            const next = [...prev];
-            next[idx] = incident;
-            return next;
-          }
-          return [incident, ...prev];
-        });
+        setIncidents((prev) => mergeLatest(prev, [incident], (row) => row.incident_id, (row) => row.last_event_time,
+          (row) => row.status === "resolved" ? 2 : row.status === "interrupted" ? 1 : 0));
         appendAudit("incidents", incident as unknown as Record<string, unknown>);
         return;
       }
 
       if (event.type === "alerts") {
         const a = event.data as Alert;
-        setAlerts((prev) => [a, ...prev.slice(0, 99)]);
+        setAlerts((prev) => mergeLatest(prev, [a], (row) => row.alert_id, (row) => row.timestamp)
+          .sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, 100));
         appendAudit("alerts", a as unknown as Record<string, unknown>);
         return;
       }
@@ -609,7 +619,8 @@ export default function Dashboard() {
 
       if (event.type === "compliance") {
         const c = event.data as ComplianceDoc;
-        setCompliance((prev) => [c, ...prev.slice(0, 49)]);
+        setCompliance((prev) => mergeLatest(prev, [c], (row) => row.evidence_id, (row) => row.timestamp,
+          (row) => row.document_status === "draft" ? 0 : 1));
         appendAudit("compliance", c as unknown as Record<string, unknown>);
       }
     };
@@ -617,16 +628,23 @@ export default function Dashboard() {
     return () => es.close();
   }, []);
 
-  const activeBreaches = vehicles.filter(
+  const displayVehicles: Vehicle[] = vehicles.map((v) => connected && isFresh(v.last_updated, now)
+    ? v : { ...v, severity: "unknown", trend_ready: false });
+  const displayIncidents = reconcileIncidentView(vehicles, incidents);
+  const telemetryLive = connected && streamStatus?.kafka_status === "receiving"
+    && isFresh(streamStatus.last_event_time, now) && isFresh(streamStatus.last_received_at, now);
+  const staleCount = displayVehicles.filter((v) => v.severity === "unknown").length;
+  const coldCount = displayVehicles.filter((v) => v.severity === "cold_breach").length;
+  const activeBreaches = displayVehicles.filter(
     (v) => v.severity === "active_breach"
   ).length;
-  const predictedBreaches = vehicles.filter(
+  const predictedBreaches = displayVehicles.filter(
     (v) => v.severity === "predicted_breach"
   ).length;
-  const selectedVehicle = vehicles.find(
+  const selectedVehicle = displayVehicles.find(
     (v) => v.vehicle_id === selectedVehicleId
   );
-  const detailVehicle = incidents.find(
+  const detailVehicle = displayIncidents.find(
     (i) => i.vehicle_id === selectedVehicleId && i.status === "open"
   );
   const detailHistory = toTempReadings(history[selectedVehicleId ?? ""] ?? []);
@@ -665,6 +683,8 @@ export default function Dashboard() {
 
         <div className="flex items-center gap-2 text-[11px] text-gray-400">
           <span>{vehicles.length} vehicles</span>
+          {staleCount > 0 && <span className="text-gray-400">{staleCount} stale / unknown</span>}
+          {coldCount > 0 && <span className="text-blue-400">{coldCount} cold excursion</span>}
           {activeBreaches > 0 && (
             <span className="text-red-400">{activeBreaches} breach</span>
           )}
@@ -706,10 +726,10 @@ export default function Dashboard() {
           </button>
           <span
             className={`text-[10px] font-semibold ${
-              connected ? "text-green-400" : "text-red-400"
+              telemetryLive ? "text-green-400" : "text-yellow-400"
             }`}
           >
-            {connected ? "LIVE" : "..."}
+            {telemetryLive ? "Telemetry live" : connected ? "Connected · telemetry stale / waiting" : "Dashboard reconnecting…"}
           </span>
           <MetricGuide />
         </div>
@@ -729,7 +749,7 @@ export default function Dashboard() {
           >
             <GlobeMap
               ref={globeMapRef}
-              vehicles={vehicles}
+              vehicles={displayVehicles}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               focusNonce={focusNonce}
@@ -744,7 +764,7 @@ export default function Dashboard() {
           >
             <VehicleMap
               ref={flatMapRef}
-              vehicles={vehicles}
+              vehicles={displayVehicles}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
               focusNonce={focusNonce}
@@ -777,15 +797,15 @@ export default function Dashboard() {
         {feedOpen && (
           <aside className="w-96 xl:w-[28rem] shrink-0 border-l border-gray-800 bg-gray-900">
             <AlertFeed
-              vehicles={vehicles}
-              incidents={incidents}
+              vehicles={displayVehicles}
+              incidents={displayIncidents}
               alerts={alerts}
               compliance={compliance}
               contexts={contexts}
               audit={audit}
               selectedVehicleId={selectedVehicleId}
               onSelect={selectVehicle}
-              canShowAllNormal={canShowAllNormal(vehicles, connected, Date.now())}
+              canShowAllNormal={canShowAllNormal(vehicles, !!telemetryLive, now)}
             />
           </aside>
         )}

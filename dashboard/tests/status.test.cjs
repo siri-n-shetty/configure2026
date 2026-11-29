@@ -24,13 +24,15 @@ test("stale, missing, future, disconnected and empty fleets never report all nor
   assert.equal(canShowAllNormal([], true, now), false);
   for (const value of [null, "invalid", new Date(now + 60_000).toISOString()]) assert.equal(isFresh(value, now), false);
 });
-test("only current fresh alerts stay in the live feed", () => {
+test("unresolved issues do not expire when their original alert gets old", () => {
   const alert = (severity, age = 0) => ({ severity, timestamp: new Date(now - age).toISOString() });
   assert.equal(isLiveAlert(alert("active_breach"), vehicle("active_breach"), now), true);
   assert.equal(isLiveAlert(alert("active_breach"), undefined, now), false);
-  assert.equal(isLiveAlert(alert("active_breach", 46_000), vehicle("active_breach"), now), false);
+  assert.equal(isLiveAlert(alert("active_breach", 180_000), vehicle("active_breach"), now), true);
+  assert.equal(isLiveAlert(alert("active_breach"), vehicle("active_breach", 46_000), now), false);
+  assert.equal(isLiveAlert(alert("recovering"), vehicle("recovering"), now), true);
   assert.equal(isLiveAlert(alert("active_breach"), vehicle("normal"), now), false);
-  for (const severity of ["normal", "recovering", "unknown"]) {
+  for (const severity of ["normal", "unknown"]) {
     assert.equal(isLiveAlert(alert(severity), vehicle(severity), now), false);
   }
 });

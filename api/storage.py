@@ -3,6 +3,7 @@
 import json
 import math
 import sqlite3
+import hashlib
 from datetime import datetime, timezone
 from threading import RLock
 
@@ -40,6 +41,8 @@ class Store:
         """)
         self.db.commit()
         self._backfill_audit()
+        self._restore_vehicle_records()
+        self._reconcile_existing_incidents()
 
     def _backfill_audit(self):
         """Seed the audit trail from state persisted before audit existed."""
@@ -82,6 +85,96 @@ class Store:
     def close(self):
         with self.lock:
             self.db.close()
+
+    def _restore_vehicle_records(self):
+        """Recover last observations removed by older stale-record cleanup."""
+        with self.lock, self.db:
+            rows = self.db.execute("SELECT vehicle_id,ts,payload FROM history ORDER BY ts DESC").fetchall()
+            restored = set()
+            for vid, ts, raw in rows:
+                if vid in restored:
+                    continue
+                restored.add(vid)
+                sample = self._history_sample(vid, json.loads(raw))
+                sample.setdefault("last_updated", sample.get("timestamp"))
+                sample.setdefault("severity", "unknown")
+                self.db.execute("INSERT OR IGNORE INTO vehicles VALUES (?,?,?)", (vid, ts, json.dumps(sample)))
+
+    @staticmethod
+    def incident_report(incident):
+        """A draft is an observation summary, never a claim of safe recovery."""
+        kind = incident.get("excursion_type")
+        final = incident.get("status") == "resolved"
+        lower, upper = incident.get("min_temperature"), incident.get("max_temperature")
+        return {
+            "evidence_id": f"EVD-{incident['incident_id']}", "incident_id": incident["incident_id"],
+            "vehicle_id": incident["vehicle_id"], "vehicle_name": incident.get("vehicle_name"),
+            "cargo_type": incident.get("cargo_type"), "timestamp": incident["last_event_time"],
+            "document_status": "final" if final else "draft", "incident_status": incident.get("status"),
+            "report_source": "incident_snapshot",
+            "status_reason": incident.get("status_reason"),
+            "incident_type": ("mixed_excursion" if kind == "mixed" else "cold_breach" if kind == "cold"
+                              else "temperature_breach" if kind == "hot" else "early_warning") + ("_resolved" if final else "_in_progress"),
+            "breach_start": incident.get("breach_start") or incident["start_time"],
+            "breach_end": incident.get("end_time") if final else None,
+            "min_temperature": lower, "max_temperature": upper,
+            "peak_temperature": lower if kind == "cold" else upper,
+            "setpoint_celsius": incident.get("setpoint_celsius"),
+            "min_allowed_celsius": incident.get("min_allowed_celsius"),
+            "max_allowed_celsius": incident.get("max_allowed_celsius"),
+            "cause": incident.get("cause", "unknown"), "regulatory_risk": "UNASSESSED",
+            "rule_version": incident.get("rule_version"), "simulated": incident.get("simulated", False),
+        }
+
+    def _write_report(self, incident):
+        report = self.incident_report(incident)
+        ts, identity = timestamp_seconds(report["timestamp"]), report["evidence_id"]
+        row = self.db.execute("SELECT ts,payload FROM compliance WHERE id=?", (identity,)).fetchone()
+        if row:
+            previous = json.loads(row[1])
+            if row[0] > ts or previous == report:
+                return None
+            if previous.get("document_status", "final") == "final" and report["document_status"] != "final":
+                return None
+            if previous.get("document_status", "final") == "final" and previous.get("report_source") == "processor":
+                return None
+        self.db.execute("INSERT OR REPLACE INTO compliance VALUES (?,?,?)", (identity, ts, json.dumps(report)))
+        digest = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()[:16]
+        self._audit(f"report:{identity}:{digest}", report["vehicle_id"], ts, "compliance", report)
+        return {"type": "compliance", "data": report}
+
+    def _interrupt_other_incidents(self, vehicle_id, current_id, ts):
+        events = []
+        rows = self.db.execute("SELECT id,payload FROM incidents WHERE id<>?", (current_id or "",)).fetchall()
+        for identity, raw in rows:
+            incident = json.loads(raw)
+            if incident.get("vehicle_id") != vehicle_id or incident.get("status") != "open":
+                continue
+            if timestamp_seconds(incident["start_time"]) > ts:
+                continue
+            incident.update(status="interrupted", interrupted_at=self._stamp(ts), superseded_by=current_id,
+                            status_reason="A newer processor observation superseded this session; recovery was not verified.")
+            self.db.execute("UPDATE incidents SET ts=?,payload=? WHERE id=?", (ts, json.dumps(incident), identity))
+            self._audit(f"incident:{identity}:interrupted:{int(ts * 1_000_000)}", vehicle_id, ts, "incident", incident)
+            events.append({"type": "incidents", "data": incident})
+            report = self._write_report(incident)
+            if report:
+                events.append(report)
+        return events
+
+    def _reconcile_existing_incidents(self):
+        """Keep historical sessions, but don't count all of them as current."""
+        with self.lock, self.db:
+            incidents = self.records("incidents")
+            by_vehicle = {}
+            for incident in incidents:
+                if incident.get("status") == "open":
+                    by_vehicle.setdefault(incident["vehicle_id"], []).append(incident)
+            for vid, candidates in by_vehicle.items():
+                current = max(candidates, key=lambda i: timestamp_seconds(i["start_time"]))
+                self._interrupt_other_incidents(vid, current["incident_id"], timestamp_seconds(current["last_event_time"]))
+            for incident in self.records("incidents"):
+                self._write_report(incident)
 
     def _upsert(self, table, identity, ts, payload):
         old = self.db.execute(f"SELECT ts FROM {table} WHERE id=?", (identity,)).fetchone()
@@ -164,7 +257,8 @@ class Store:
                 ts = timestamp_seconds(timestamp)
                 if ts > timestamp_seconds(received_at) + 5:
                     raise ValueError("Future telemetry timestamp")
-                vehicle = {**data, "last_updated": timestamp, "received_at": received_at}
+                vehicle = {key: value for key, value in data.items() if key != "_checkpoint"}
+                vehicle.update(last_updated=timestamp, received_at=received_at, telemetry_stale=False)
                 vehicle["contexts"] = self._contexts_for(vid)
                 # Old payloads may still exist in Kafka. Don't endorse unsupported
                 # causal labels, trends, or assumed sensor states from old processors.
@@ -173,6 +267,9 @@ class Store:
                                    refrigeration_state="unknown", temperature_source="unverified_legacy_payload")
                     vehicle.pop("incident", None)
                 if self._upsert("vehicles", vid, ts, vehicle):
+                    if vehicle.get("rule_version") == "coldchain-v2":
+                        current_incident = vehicle.get("incident")
+                        events.extend(self._interrupt_other_incidents(vid, current_incident.get("incident_id") if current_incident else None, ts))
                     # Keep the compact chart fields and the canonical telemetry
                     # fields so both the temperature chart and the history feed
                     # can read one persisted record.
@@ -185,6 +282,10 @@ class Store:
                         "doorOpen": vehicle.get("door_open"),
                         "rate": vehicle.get("rate_of_change_per_min", 0),
                     }
+                    # Timelines and context have separate durable records. Don't
+                    # duplicate a growing incident timeline in every measurement.
+                    for field in ("incident", "contexts", "trail", "route", "stops"):
+                        reading.pop(field, None)
                     # Chart history and the audit trail are both durable now.
                     # Chart reads apply their own display limit; pruning here
                     # would destroy evidence that stale vehicles once reported.
@@ -196,14 +297,26 @@ class Store:
                     events.append({"type": "telemetry", "data": vehicle})
                 incident = vehicle.get("incident")
                 if incident:
+                    previous = self.db.execute("SELECT payload FROM incidents WHERE id=?", (incident["incident_id"],)).fetchone()
+                    if previous:
+                        existing = json.loads(previous[0])
+                        transitions = {}
+                        for event in [*existing.get("events", []), *incident.get("events", [])]:
+                            transitions[event.get("alert_id") or f"{event.get('timestamp')}:{event.get('severity')}"] = event
+                        incident = {**incident, "events": sorted(transitions.values(), key=lambda event: event.get("timestamp", ""))}
                     its = timestamp_seconds(incident["last_event_time"])
                     if self._upsert("incidents", incident["incident_id"], its, incident):
+                        audit_incident = {key: value for key, value in incident.items() if key != "events"}
+                        audit_incident["latest_transition"] = incident.get("events", [])[-1] if incident.get("events") else None
                         self._audit(
                             f"incident:{incident['incident_id']}:{int(its * 1_000_000)}",
                             incident.get("vehicle_id") or vid,
-                            its, "incident", incident,
+                            its, "incident", audit_incident,
                         )
                         events.append({"type": "incidents", "data": incident})
+                        report = self._write_report(incident)
+                        if report:
+                            events.append(report)
             elif kind in ("alerts", "compliance"):
                 if data.get("source") == CONTEXT_SOURCE and data.get("context_kind"):
                     return self._ingest_context(data, received_at)
@@ -211,7 +324,15 @@ class Store:
                 if not identity:
                     raise ValueError("Missing record ID")
                 ts = timestamp_seconds(data["timestamp"])
-                if self._upsert(kind, identity, ts, data):
+                replaced_snapshot = False
+                if kind == "compliance":
+                    data = {**data, "document_status": data.get("document_status", "final")}
+                    previous = self.db.execute("SELECT ts,payload FROM compliance WHERE id=?", (identity,)).fetchone()
+                    if previous and previous[0] == ts and json.loads(previous[1]).get("report_source") == "incident_snapshot" and data["document_status"] == "final":
+                        data = {**json.loads(previous[1]), **data, "report_source": "processor"}
+                        self.db.execute("UPDATE compliance SET payload=? WHERE id=?", (json.dumps(data), identity))
+                        replaced_snapshot = True
+                if replaced_snapshot or self._upsert(kind, identity, ts, data):
                     self._audit(
                         f"{kind}:{identity}:{int(ts * 1_000_000)}",
                         data.get("vehicle_id"),
@@ -233,21 +354,17 @@ class Store:
             return [json.loads(row[0]) for row in rows]
 
     def prune_vehicles(self, cutoff_ts):
-        """Remove stale live records while preserving their audit history."""
+        """Mark disconnected vehicles unknown; never remove their identity/history."""
         with self.lock, self.db:
-            stale = [
-                row[0]
-                for row in self.db.execute(
-                    "SELECT id FROM vehicles WHERE ts < ?", (cutoff_ts,)
-                )
-            ]
-            if not stale:
-                return []
-            # Only the live vehicle row is removed. History and audit rows are
-            # evidence and remain queryable after the vehicle leaves the feed.
-            self.db.executemany(
-                "DELETE FROM vehicles WHERE id=?", ((vid,) for vid in stale)
-            )
+            stale = []
+            for vid, raw in self.db.execute("SELECT id,payload FROM vehicles WHERE ts < ?", (cutoff_ts,)).fetchall():
+                vehicle = json.loads(raw)
+                if vehicle.get("telemetry_stale"):
+                    continue
+                stale.append(vid)
+                vehicle.update(last_observed_severity=vehicle.get("severity"), severity="unknown",
+                               telemetry_stale=True, trend_ready=False)
+                self.db.execute("UPDATE vehicles SET payload=? WHERE id=?", (json.dumps(vehicle), vid))
             return stale
 
     def clear_vehicle_trails(self):
@@ -340,14 +457,14 @@ class Store:
         return result
 
     def snapshot(self):
-        history = self.temp_history()
+        history = self.temp_history(limit=120)
         return {
             "vehicles": self.records("vehicles"),
             "incidents": self.records("incidents"),
             "alerts": self.records("alerts", 100),
-            "compliance": self.records("compliance", 100),
+            "compliance": self.records("compliance"),
             "contexts": self.context_state(),
             "temp_history": history,
             "history": history,
-            "audit": self.audit_trail(limit=1000),
+            "audit": self.audit_trail(limit=2000),
         }
