@@ -9,6 +9,7 @@ The backend, Condense application, simulator, API and dashboard in this reposito
 | Item | Source | License / terms | How used |
 |---|---|---|---|
 | Next.js 14, React 18 | npm | MIT | Dashboard framework |
+| @fontsource/space-grotesk, @fontsource/space-mono | npm | SIL Open Font License 1.1 | Self-hosted Space Grotesk and Space Mono fonts |
 | TypeScript, Tailwind CSS | npm | Apache-2.0 / MIT | UI implementation |
 | CesiumJS 1.147.0 | jsDelivr CDN | Apache-2.0 | 3D globe |
 | Leaflet + react-leaflet | npm | BSD-2-Clause / MIT | 2D map |
