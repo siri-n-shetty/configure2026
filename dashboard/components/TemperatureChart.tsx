@@ -8,11 +8,13 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  ReferenceLine,
 } from "recharts";
 import type { TempReading } from "../app/page";
 
 interface Props {
   history: TempReading[];
+  warnThreshold?: number;
 }
 
 interface ChartPoint {
@@ -63,7 +65,7 @@ function TransitionDot(props: any) {
   );
 }
 
-export default function TemperatureChart({ history }: Props) {
+export default function TemperatureChart({ history, warnThreshold = 100 }: Props) {
   if (history.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center text-xs text-[#5f6a78]">
@@ -83,7 +85,7 @@ export default function TemperatureChart({ history }: Props) {
   return (
     <div>
       <div className="mb-1 text-[10px] text-[#5f6a78]">
-        Received engine temperature · no cargo setpoint or allowed range
+        Received engine temperature · warning threshold {warnThreshold}°C
       </div>
       <ResponsiveContainer width="100%" height={220}>
         <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
@@ -133,6 +135,19 @@ export default function TemperatureChart({ history }: Props) {
             activeDot={{ r: 3, fill: LINE_COLOR }}
             connectNulls={false}
             isAnimationActive={false}
+          />
+          <ReferenceLine
+            y={warnThreshold}
+            stroke={WARNING_COLOR}
+            strokeDasharray="4 3"
+            strokeWidth={1.5}
+            label={{
+              value: `${warnThreshold}°C`,
+              position: "insideTopRight",
+              fontSize: 10,
+              fill: WARNING_COLOR,
+              dy: -4,
+            }}
           />
         </LineChart>
       </ResponsiveContainer>
