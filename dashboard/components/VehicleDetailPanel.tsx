@@ -71,6 +71,22 @@ function telemetryAge(lastUpdated: string | null, now: number = Date.now()): str
   return `Updated ${Math.floor(diff / 60)}m ago`;
 }
 
+function observedFieldLabel(key: string): string {
+  const labels: Record<string, string> = {
+    engine_temp_c: "Engine temperature (°C)",
+    coolant_temp_c: "Coolant temperature (°C)",
+    oil_pressure_psi: "Oil pressure (PSI)",
+    battery_voltage: "Battery voltage (V)",
+    dtc_count: "Diagnostic code count",
+    speed_kmh: "Speed (km/h)",
+    longitudinal_acceleration_mps2: "Longitudinal acceleration (m/s²)",
+    lateral_acceleration_mps2: "Lateral acceleration (m/s²)",
+    total_weight_kg: "Total weight (kg)",
+  };
+  const words = key.replace(/_/g, " ");
+  return labels[key] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function TableRow({
   label,
   value,
@@ -86,19 +102,19 @@ function TableRow({
 }) {
   return (
     <tr className={highlight ? "bg-amber-500/5" : ""}>
-      <td className="py-2.5 pr-4 text-sm text-[#8b95a3] whitespace-nowrap">{label}</td>
-      <td className="py-2.5 px-3">
+      <td className="px-4 py-2 text-sm text-[#8b95a3] align-top">{label}</td>
+      <td className="py-2 px-3 align-top">
         {source && (
-          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+          <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
             source === "received"
               ? "bg-blue-500/15 text-blue-400"
               : "bg-purple-500/15 text-purple-400"
           }`}>
-            {source}
+            {source.charAt(0).toUpperCase() + source.slice(1)}
           </span>
         )}
       </td>
-      <td className={`py-2.5 pl-4 text-sm text-right text-[#e6eaf0] ${mono ? "font-mono" : ""}`}>
+      <td className={`px-4 py-2 text-sm text-right text-[#e6eaf0] align-top break-words ${mono ? "font-mono" : ""}`}>
         {value}
       </td>
     </tr>
@@ -184,7 +200,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         {decision && (
           <div className="border-b border-amber-500/30 bg-amber-500/5 px-6 py-4">
             <div className="flex items-center justify-between gap-3 mb-3">
-              <div className="text-sm font-bold text-amber-400 uppercase tracking-wide">
+              <div className="text-sm font-semibold text-amber-400">
                 Why this conclusion?
               </div>
               <div className="px-2 py-1 rounded bg-amber-500/20 text-amber-400 text-xs font-bold">
@@ -224,7 +240,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
 
         {/* ── Stats - Table layout ───────────────────────────────── */}
         <div className="px-6 pt-5 pb-4">
-          <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-4">
+          <h3 className="text-sm font-semibold text-[#8b95a3] mb-4">
             Vehicle telemetry
           </h3>
           
@@ -257,9 +273,9 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
             <table className="w-full">
               <thead>
                 <tr className="bg-[#111820] border-b border-[#202832]">
-                  <th className="py-2.5 px-4 text-left text-xs font-semibold text-[#6b7280] uppercase tracking-wide">Metric</th>
-                  <th className="py-2.5 px-3 text-left text-xs font-semibold text-[#6b7280] uppercase tracking-wide w-20">Source</th>
-                  <th className="py-2.5 px-4 text-right text-xs font-semibold text-[#6b7280] uppercase tracking-wide">Value</th>
+                  <th scope="col" className="py-2 px-4 text-left text-xs font-medium text-[#8b95a3]">Metric</th>
+                  <th scope="col" className="py-2 px-3 text-left text-xs font-medium text-[#8b95a3] w-20">Source</th>
+                  <th scope="col" className="py-2 px-4 text-right text-xs font-medium text-[#8b95a3]">Value</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#202832]">
@@ -338,7 +354,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         {/* ── Context streams from the Condense Data Simulator ─────────── */}
         {CONTEXT_KIND_ORDER.filter((kind) => contexts[kind]).length > 0 && (
           <div className="px-6 pb-4">
-            <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide mb-3">
+            <h3 className="text-sm font-semibold text-[#8b95a3] mb-3">
               Context streams
             </h3>
             <details className="mb-4 rounded-lg bg-blue-500/5 border border-blue-500/20 px-4 py-3">
@@ -391,7 +407,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                     }`}
                   >
                     {/* Header */}
-                    <div className="px-5 py-4">
+                    <div className="px-4 py-3">
                       <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
                           <span className="text-sm font-semibold text-[#e6eaf0]">
@@ -412,23 +428,23 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                           {itemFresh ? "Live" : "Stale"} · {attention ? "Attention" : "Nominal"}
                         </span>
                       </div>
-                      <p className="mt-3 text-sm leading-relaxed text-[#e6eaf0]">{item.message}</p>
+                      <p className="mt-2 text-sm leading-relaxed text-[#e6eaf0]">{item.message}</p>
                     </div>
                     
                     {/* Why attention/nominal section */}
-                    <div className="px-5 py-4 border-t border-[#202832]">
-                      <div className={`text-sm font-medium mb-3 ${attention ? "text-amber-400" : "text-[#c7ced8]"}`}>
+                    <div className="px-4 py-3 border-t border-[#202832]">
+                      <div className={`text-sm font-medium mb-1 ${attention ? "text-amber-400" : "text-[#c7ced8]"}`}>
                         {attention ? "Why attention:" : "Why nominal:"}
                       </div>
                       {attention && reasons.length ? (
-                        <div className="space-y-2">
+                        <div className="space-y-0.5">
                           {reasons.map((reason, ri) => (
                             <div 
                               key={ri} 
                               className="flex items-center gap-3 py-1"
                             >
                               <span className="text-amber-400 font-bold">•</span>
-                              <span className="text-sm text-[#e6eaf0]">{reason}</span>
+                              <span className="text-sm text-[#e6eaf0]">{reason.charAt(0).toUpperCase() + reason.slice(1)}</span>
                             </div>
                           ))}
                         </div>
@@ -441,13 +457,13 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                     
                     {/* Observed fields - expanded by default for attention items */}
                     <details className="group" open={attention}>
-                      <summary className="px-5 py-3 cursor-pointer bg-[#0d1218] hover:bg-[#111820] transition-colors border-t border-[#202832]">
+                      <summary className="px-4 py-2 cursor-pointer bg-[#0d1218] hover:bg-[#111820] transition-colors border-t border-[#202832]">
                         <span className="text-sm font-medium text-blue-400 group-open:text-blue-300">
-                          ▼ Observed fields
+                          Observed fields
                         </span>
                       </summary>
-                      <div className="px-5 py-4 bg-[#0a0e14] border-t border-[#202832]">
-                        <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                      <div className="px-4 py-3 bg-[#0a0e14] border-t border-[#202832]">
+                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                           {(keys[kind] ?? [])
                             .filter((key) => item.metrics?.[key] != null)
                             .map((key) => {
@@ -464,14 +480,14 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
                               return (
                                 <div 
                                   key={key} 
-                                  className={`rounded-lg px-3 py-2.5 border ${
+                                  className={`rounded-md px-2.5 py-2 border ${
                                     highlight 
                                       ? "bg-amber-500/5 border-amber-500/20"
                                       : "bg-[#111820] border-[#202832]"
                                   }`}
                                 >
-                                  <div className="text-[10px] text-[#6b7280] uppercase tracking-wide mb-1">
-                                    {key.replace(/_/g, " ")}
+                                  <div className="text-[11px] text-[#8b95a3] mb-0.5">
+                                    {observedFieldLabel(key)}
                                   </div>
                                   <div className={`font-mono text-sm font-medium ${
                                     highlight ? "text-amber-400" : "text-white"
@@ -503,7 +519,7 @@ export default function VehicleDetailPanel({ vehicle: v, history, contexts = {},
         {/* ── Chart ───────────────────────────────────────────────────── */}
         <div className="px-6 pb-6">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-[#8b95a3] uppercase tracking-wide">
+            <h3 className="text-sm font-semibold text-[#8b95a3]">
               Engine temperature history
             </h3>
             <div className="flex items-center gap-2 text-xs text-[#6b7280]">
