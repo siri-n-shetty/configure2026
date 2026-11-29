@@ -83,6 +83,7 @@ export interface Incident {
   observed_max_celsius?: number | null;
   cause: string;
   cause_confidence?: string;
+  setpoint_celsius?: number | null;
   simulated?: boolean;
   rule_version?: string;
   events?: Alert[];
@@ -160,6 +161,7 @@ export interface Alert {
 
 export interface ComplianceDoc {
   evidence_id: string;
+  incident_id?: string;
   vehicle_id: string;
   vehicle_name: string;
   cargo_type: string;
@@ -171,6 +173,8 @@ export interface ComplianceDoc {
   observed_max_temperature?: number | null;
   excursion_type?: string;
   setpoint_celsius: number;
+  min_allowed_celsius?: number | null;
+  max_allowed_celsius?: number | null;
   cause: string;
   cause_confidence?: string;
   regulatory_risk: "HIGH" | "MEDIUM" | "LOW" | "UNASSESSED";
@@ -700,20 +704,7 @@ export default function Dashboard() {
             <div className="mt-0.5 text-gray-500">
               {view === "globe"
                 ? `${vehicles.length} vehicles · zoom in to reveal vehicles`
-                : `${vehicles.length} vehicles · select one for its GPS trail`}
-            </div>
-          </div>
-
-          <div className="pointer-events-none absolute bottom-3 left-3 z-[1000] rounded-lg border border-gray-700/60 bg-gray-950/75 px-3 py-2 text-[10px] text-gray-400">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="flex items-center gap-1.5">
-                <span className="w-4 border-t-2 border-green-400" />
-                observed GPS trail
-              </span>
-            </div>
-            <div className="mt-1 text-gray-500">
-              Select a vehicle to trail its recent positions. No planned route or
-              destination is shown because the live feed does not include one.
+                : `${vehicles.length} vehicles · select one for details`}
             </div>
           </div>
 
@@ -730,7 +721,7 @@ export default function Dashboard() {
         </div>
 
         {feedOpen && (
-          <aside className="w-72 shrink-0 border-l border-gray-800 bg-gray-900">
+          <aside className="w-96 xl:w-[28rem] shrink-0 border-l border-gray-800 bg-gray-900">
             <AlertFeed
               vehicles={vehicles}
               incidents={incidents}

@@ -46,28 +46,47 @@ const RISK_COLOR: Record<string, string> = {
 };
 
 const COMPLIANCE_COLUMNS: Array<{
-  key: keyof ComplianceDoc;
   label: string;
+  value: (doc: ComplianceDoc) => unknown;
 }> = [
-  { key: "evidence_id", label: "Evidence ID" },
-  { key: "vehicle_id", label: "Vehicle ID" },
-  { key: "vehicle_name", label: "Vehicle" },
-  { key: "cargo_type", label: "Cargo" },
-  { key: "timestamp", label: "Recorded at" },
-  { key: "breach_start", label: "Excursion start" },
-  { key: "breach_end", label: "Excursion end" },
-  { key: "excursion_type", label: "Excursion type" },
-  { key: "peak_temperature", label: "Peak °C" },
-  { key: "observed_min_temperature", label: "Observed min °C" },
-  { key: "observed_max_temperature", label: "Observed max °C" },
-  { key: "min_temperature", label: "Min °C" },
-  { key: "max_temperature", label: "Max °C" },
-  { key: "setpoint_celsius", label: "Setpoint °C" },
-  { key: "cause", label: "Suspected cause" },
-  { key: "cause_confidence", label: "Cause confidence" },
-  { key: "regulatory_risk", label: "Regulatory risk" },
-  { key: "incident_type", label: "Incident type" },
-  { key: "simulated", label: "Synthetic demo" },
+  { label: "Evidence ID",        value: (d) => d.evidence_id },
+  { label: "Incident ID",        value: (d) => d.incident_id ?? "" },
+  { label: "Vehicle",            value: (d) => d.vehicle_name },
+  { label: "Vehicle ID",         value: (d) => d.vehicle_id },
+  { label: "Cargo Type",         value: (d) => d.cargo_type },
+  {
+    label: "Excursion Direction",
+    value: (d) => {
+      const t = d.incident_type ?? d.excursion_type ?? "";
+      if (t.includes("cold")) return "cold";
+      if (t.includes("mixed")) return "mixed";
+      if (t.includes("hot") || t.includes("temperature")) return "hot";
+      return t || "";
+    },
+  },
+  { label: "Excursion Start",    value: (d) => d.breach_start },
+  { label: "Excursion End",      value: (d) => d.breach_end },
+  {
+    label: "Duration (min)",
+    value: (d) => {
+      if (!d.breach_start || !d.breach_end) return "";
+      const ms = new Date(d.breach_end).getTime() - new Date(d.breach_start).getTime();
+      return ms > 0 ? (ms / 60_000).toFixed(1) : "";
+    },
+  },
+  { label: "Setpoint °C",        value: (d) => d.setpoint_celsius },
+  { label: "Allowed Min °C",     value: (d) => d.min_allowed_celsius ?? (d.setpoint_celsius - 5) },
+  { label: "Allowed Max °C",     value: (d) => d.max_allowed_celsius ?? (d.setpoint_celsius + 2) },
+  { label: "Peak Temperature °C", value: (d) => d.peak_temperature },
+  {
+    label: "Max Deviation °C",
+    value: (d) => Math.abs(d.peak_temperature - d.setpoint_celsius).toFixed(1),
+  },
+  { label: "Observed Min °C",    value: (d) => d.min_temperature ?? d.observed_min_temperature ?? "" },
+  { label: "Observed Max °C",    value: (d) => d.max_temperature ?? d.observed_max_temperature ?? "" },
+  { label: "Suspected Cause",    value: (d) => d.cause.replace(/_/g, " ") },
+  { label: "Regulatory Risk",    value: (d) => d.regulatory_risk },
+  { label: "Evidence Recorded At", value: (d) => d.timestamp },
 ];
 
 function csvCell(value: unknown): string {
@@ -85,25 +104,24 @@ function csvCell(value: unknown): string {
 }
 
 function complianceCsv(docs: ComplianceDoc[]): string {
-  const header = COMPLIANCE_COLUMNS.map((column) =>
-    csvCell(column.label)
-  ).join(",");
+  const header = COMPLIANCE_COLUMNS.map((col) => csvCell(col.label)).join(",");
   const rows = docs.map((doc) =>
-    COMPLIANCE_COLUMNS.map((column) => csvCell(doc[column.key])).join(",")
+    COMPLIANCE_COLUMNS.map((col) => csvCell(col.value(doc))).join(",")
   );
   return [header, ...rows].join("\r\n");
 }
 
-function downloadComplianceCsv(docs: ComplianceDoc[]): void {
+function downloadComplianceCsv(docs: ComplianceDoc[], vehicleName?: string): void {
   const blob = new Blob([`\uFEFF${complianceCsv(docs)}`], {
     type: "text/csv;charset=utf-8;",
   });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `coldchain-compliance-${new Date()
-    .toISOString()
-    .slice(0, 10)}.csv`;
+  const slug = vehicleName
+    ? `-${vehicleName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+    : "";
+  link.download = `coldchain${slug}-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -286,11 +304,25 @@ function IncidentCard({
   const start = timestampValue(incident.breach_start ?? incident.start_time);
   const events = incident.events ?? [];
 
+  const excursionType = incident.excursion_type;
+  const excursionLabel = excursionType === "hot" ? "Hot excursion"
+    : excursionType === "cold" ? "Cold excursion"
+    : excursionType === "mixed" ? "Mixed excursion"
+    : null;
+  const excursionColor = excursionType === "cold" ? SEVERITY_COLOR.cold_breach : SEVERITY_COLOR.active_breach;
+  const peakTemp = excursionType === "cold"
+    ? incident.min_temperature
+    : incident.max_temperature;
+  const durationMs = start
+    ? ((timestampValue(incident.end_time ?? incident.last_event_time) || now) - start) * 1000
+    : null;
+
   return (
     <div
-      className="rounded-lg border p-3 space-y-2 bg-gray-800/40"
+      className="rounded-lg border p-3 space-y-2.5 bg-gray-800/40"
       style={{ borderColor: color }}
     >
+      {/* Header */}
       <button
         type="button"
         onClick={() => onSelect?.(incident.vehicle_id)}
@@ -298,73 +330,100 @@ function IncidentCard({
         title="Select vehicle and centre map"
       >
         <div>
-          <div className="text-xs text-gray-400 font-mono" title={incident.incident_id}>
-            {incident.incident_id.slice(0, 12)}…
+          <div className="text-xs text-gray-500 font-mono" title={incident.incident_id}>
+            {incident.incident_id.slice(0, 14)}…
           </div>
           <div className="text-sm font-bold">{incident.vehicle_name}</div>
+          <div className="text-xs text-gray-400 mt-0.5">
+            {incident.cargo_type?.replace(/_/g, " ")}
+          </div>
         </div>
         <span
-          className={`text-xs font-bold ${resolved ? "text-green-400" : "text-orange-300"}`}
+          className={`text-xs font-bold px-2 py-0.5 rounded ${
+            resolved
+              ? "bg-green-900/40 text-green-400"
+              : "bg-orange-900/40 text-orange-300"
+          }`}
         >
           {resolved ? "RESOLVED" : "OPEN"}
         </span>
       </button>
-      <div className="text-xs text-gray-400">
-        {incident.cargo_type?.replace(/_/g, " ")}
-      </div>
-      {incident.simulated && (
-        <div className="text-xs text-blue-300">Synthetic demo evidence</div>
-      )}
-      {events.length > 0 && (
-        <div className="flex flex-wrap gap-1 items-center">
-          {events.map((event, index) => (
-            <span key={event.alert_id} className="flex items-center gap-1 text-[10px]">
-              {index > 0 && <span className="text-gray-500">→</span>}
-              <span
-                className="px-1.5 py-0.5 rounded"
-                style={{
-                  color: SEVERITY_COLOR[event.severity] ?? "#9ca3af",
-                  background: `${SEVERITY_COLOR[event.severity] ?? "#9ca3af"}22`,
-                }}
-              >
-                {SEV_LABEL[event.severity] ?? event.severity}
-              </span>
-            </span>
-          ))}
+
+      {/* Key metrics */}
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="bg-gray-900/50 rounded p-1.5">
+          <div className="text-[10px] text-gray-500 uppercase tracking-wide">Peak temp</div>
+          <div className="text-sm font-bold" style={{ color: peakTemp != null ? (peakTemp > (incident.setpoint_celsius ?? -20) + 2 ? SEVERITY_COLOR.active_breach : SEVERITY_COLOR.cold_breach) : "#9ca3af" }}>
+            {peakTemp != null ? `${peakTemp.toFixed(1)}°C` : "—"}
+          </div>
+          <div className="text-[10px] text-gray-500">set {incident.setpoint_celsius ?? -20}°C</div>
         </div>
-      )}
-      <div className="text-xs text-gray-300 space-y-1">
-        <div>Elapsed: {duration(elapsed - start)}</div>
-        <div>
-          Min {incident.min_temperature?.toFixed(1) ?? "—"}°C · Max{" "}
-          {incident.max_temperature?.toFixed(1) ?? "—"}°C
+        <div className="bg-gray-900/50 rounded p-1.5">
+          <div className="text-[10px] text-gray-500 uppercase tracking-wide">Duration</div>
+          <div className="text-sm font-bold text-white">
+            {durationMs != null && durationMs > 0 ? duration(durationMs / 1000) : "—"}
+          </div>
+          <div className="text-[10px] text-gray-500">
+            {resolved ? "total" : "ongoing"}
+          </div>
         </div>
-        <div>Suspected cause: {incident.cause?.replace(/_/g, " ")}</div>
-        <div className="text-gray-400">
-          Last evidence: {duration(now - timestampValue(incident.last_event_time))} ago
+        <div className="bg-gray-900/50 rounded p-1.5">
+          <div className="text-[10px] text-gray-500 uppercase tracking-wide">Type</div>
+          <div
+            className="text-xs font-bold"
+            style={{ color: excursionLabel ? excursionColor : "#9ca3af" }}
+          >
+            {excursionLabel ?? (incident.severity !== "normal" ? SEV_LABEL[incident.severity] ?? "—" : "—")}
+          </div>
+          <div className="text-[10px] text-gray-500">{events.length} transitions</div>
         </div>
       </div>
+
+      {/* Cause */}
+      <div className="text-xs text-gray-300">
+        Cause:{" "}
+        <span className="text-white">{incident.cause?.replace(/_/g, " ") ?? "unknown"}</span>
+        {!resolved && (
+          <span className="ml-2 text-gray-500">
+            · {duration(now - timestampValue(incident.last_event_time))} ago
+          </span>
+        )}
+      </div>
+
+      {/* Expandable event timeline */}
       {events.length > 0 && (
         <>
           <button
             onClick={() => setExpanded(!expanded)}
             className="text-xs text-blue-300 hover:text-blue-200"
           >
-            {expanded ? "Hide timeline" : `Show ${events.length} transitions`}
+            {expanded ? "Hide event timeline" : `Show event timeline (${events.length})`}
           </button>
           {expanded && (
-            <div className="border-t border-gray-700 pt-2 space-y-2">
-              {events.map((event) => (
-                <div key={event.alert_id} className="text-xs">
-                  <div className="text-gray-400">
-                    {new Date(event.timestamp).toLocaleTimeString()}
-                  </div>
-                  <div style={{ color: SEVERITY_COLOR[event.severity] }}>
-                    {SEV_LABEL[event.severity] ?? event.severity}
-                  </div>
-                  <div className="text-gray-300">{event.message}</div>
-                </div>
-              ))}
+            <div className="border-t border-gray-700 pt-2">
+              <table className="w-full text-xs border-separate" style={{ borderSpacing: "0 2px" }}>
+                <tbody>
+                  {events.map((event) => (
+                    <tr key={event.alert_id} className="align-top">
+                      <td className="text-gray-500 font-mono whitespace-nowrap pr-2 pt-0.5 w-20">
+                        {new Date(event.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                      </td>
+                      <td className="pr-2 pt-0.5 w-28 shrink-0">
+                        <span
+                          className="px-1.5 py-0.5 rounded whitespace-nowrap"
+                          style={{
+                            color: SEVERITY_COLOR[event.severity] ?? "#9ca3af",
+                            background: `${SEVERITY_COLOR[event.severity] ?? "#9ca3af"}22`,
+                          }}
+                        >
+                          {SEV_LABEL[event.severity] ?? event.severity}
+                        </span>
+                      </td>
+                      <td className="text-gray-400 leading-snug">{event.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </>
@@ -464,6 +523,117 @@ function HistoryCard({ item }: { item: HistoryItem }) {
   );
 }
 
+function printVehicleReport(
+  vehicleName: string,
+  vehicleId: string,
+  vehicleIncidents: Incident[],
+  vehicleCompliance: ComplianceDoc[]
+): void {
+  const dateStr = new Date().toLocaleString("en-GB", {
+    dateStyle: "long",
+    timeStyle: "short",
+  });
+  const openCount = vehicleIncidents.filter((i) => i.status === "open").length;
+  const resolvedCount = vehicleIncidents.filter((i) => i.status === "resolved").length;
+
+  const incidentHtml = vehicleIncidents
+    .sort((a, b) => timestampValue(b.last_event_time) - timestampValue(a.last_event_time))
+    .map((inc) => {
+      const isResolved = inc.status === "resolved";
+      const startMs = timestampValue(inc.breach_start ?? inc.start_time);
+      const endMs = timestampValue(inc.end_time ?? inc.last_event_time);
+      const durationMin = startMs && endMs > startMs ? ((endMs - startMs) / 60_000).toFixed(1) : null;
+      const setpt = inc.setpoint_celsius ?? -20;
+      const peakTemp = inc.excursion_type === "cold" ? inc.min_temperature : inc.max_temperature;
+      const deviation = peakTemp != null ? Math.abs(peakTemp - setpt).toFixed(1) : null;
+      const ev = vehicleCompliance.filter((c) => c.incident_id === inc.incident_id);
+
+      const evHtml = ev.map((e) => {
+        const evDurMin =
+          e.breach_start && e.breach_end
+            ? ((new Date(e.breach_end).getTime() - new Date(e.breach_start).getTime()) / 60_000).toFixed(1)
+            : null;
+        return `<div class="ev">
+          <div class="ev-title">Regulatory Evidence &mdash; ${e.evidence_id}</div>
+          <table><tbody>
+            <tr><td>Excursion period</td><td>${e.breach_start ?? "—"} &rarr; ${e.breach_end ?? "—"}</td></tr>
+            ${evDurMin ? `<tr><td>Duration</td><td>${evDurMin} min</td></tr>` : ""}
+            <tr><td>Peak temperature</td><td>${e.peak_temperature?.toFixed(1) ?? "—"}°C</td></tr>
+            <tr><td>Allowed range</td><td>${e.min_allowed_celsius ?? setpt - 5}°C to ${e.max_allowed_celsius ?? setpt + 2}°C</td></tr>
+            <tr><td>Regulatory risk</td><td><strong>${e.regulatory_risk}</strong></td></tr>
+            <tr><td>Suspected cause</td><td>${(e.cause ?? "").replace(/_/g, " ")}</td></tr>
+          </tbody></table>
+        </div>`;
+      }).join("");
+
+      return `<div class="incident ${isResolved ? "resolved" : "open"}">
+        <div class="inc-header">
+          <span class="inc-id">${inc.incident_id}</span>
+          <span class="badge ${isResolved ? "badge-resolved" : "badge-open"}">${isResolved ? "RESOLVED" : "OPEN"}</span>
+        </div>
+        <table><tbody>
+          <tr><td>Type</td><td>${inc.excursion_type ? inc.excursion_type.charAt(0).toUpperCase() + inc.excursion_type.slice(1) + " excursion" : "Pre-breach warning"}</td></tr>
+          <tr><td>Cargo</td><td>${(inc.cargo_type ?? "").replace(/_/g, " ")}</td></tr>
+          <tr><td>Started</td><td>${inc.breach_start ?? inc.start_time ?? "—"}</td></tr>
+          ${isResolved ? `<tr><td>Ended</td><td>${inc.end_time ?? "—"}</td></tr>` : ""}
+          <tr><td>Duration</td><td>${durationMin ? durationMin + " min" : isResolved ? "—" : "ongoing"}</td></tr>
+          <tr><td>Peak temperature</td><td>${peakTemp != null ? peakTemp.toFixed(1) + "°C" : "—"}${deviation ? ` (${deviation}°C from ${setpt}°C setpoint)` : ""}</td></tr>
+          <tr><td>Range observed</td><td>Min ${inc.min_temperature?.toFixed(1) ?? "—"}°C &middot; Max ${inc.max_temperature?.toFixed(1) ?? "—"}°C</td></tr>
+          <tr><td>Suspected cause</td><td>${(inc.cause ?? "").replace(/_/g, " ")}</td></tr>
+          <tr><td>State transitions</td><td>${inc.events?.length ?? 0}</td></tr>
+        </tbody></table>
+        ${evHtml ? `<div class="ev-block">${evHtml}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Cold Chain Report &mdash; ${vehicleName}</title>
+<style>
+  body{font-family:Arial,sans-serif;font-size:11pt;color:#000;margin:2cm;}
+  h1{font-size:16pt;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:4px;}
+  .meta{color:#555;font-size:10pt;margin-bottom:18px;}
+  .summary{background:#f5f5f5;border:1px solid #ccc;padding:10px 14px;margin-bottom:22px;}
+  .summary h2{font-size:12pt;margin:0 0 8px;}
+  .summary table td{padding:2px 12px 2px 0;font-size:10pt;}
+  .summary table td:first-child{font-weight:bold;width:160px;}
+  h2{font-size:13pt;margin:0 0 12px;}
+  .incident{border:1px solid #ccc;padding:12px 14px;margin-bottom:14px;page-break-inside:avoid;}
+  .incident.open{border-left:4px solid #cc0000;}
+  .incident.resolved{border-left:4px solid #007700;}
+  .inc-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;}
+  .inc-id{font-family:monospace;font-size:9pt;color:#666;}
+  .badge{font-weight:bold;font-size:9pt;padding:2px 8px;border:1px solid;}
+  .badge-open{color:#cc0000;border-color:#cc0000;}
+  .badge-resolved{color:#007700;border-color:#007700;}
+  table{width:100%;border-collapse:collapse;}
+  td{padding:3px 6px;border-bottom:1px solid #eee;font-size:10pt;}
+  td:first-child{font-weight:bold;width:160px;color:#444;}
+  .ev-block{margin-top:10px;}
+  .ev{background:#f9f9f9;border:1px solid #ddd;padding:8px 12px;margin-top:6px;}
+  .ev-title{font-weight:bold;font-size:9pt;letter-spacing:.5px;margin-bottom:6px;color:#444;}
+  @media print{body{margin:1cm;}.incident{page-break-inside:avoid;}}
+</style></head><body>
+<h1>Cold Chain Compliance Report</h1>
+<div class="meta"><strong>${vehicleName}</strong> (ID: ${vehicleId})<br>Generated: ${dateStr}</div>
+<div class="summary"><h2>Summary</h2><table><tbody>
+  <tr><td>Total incidents</td><td>${vehicleIncidents.length}</td></tr>
+  <tr><td>Open</td><td>${openCount}</td></tr>
+  <tr><td>Resolved</td><td>${resolvedCount}</td></tr>
+  <tr><td>Evidence records</td><td>${vehicleCompliance.length}</td></tr>
+</tbody></table></div>
+<h2>Incidents (${vehicleIncidents.length})</h2>
+${vehicleIncidents.length === 0 ? "<p>No incidents recorded for this vehicle.</p>" : incidentHtml}
+</body></html>`;
+
+  const win = window.open("", "_blank");
+  if (!win) return;
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  setTimeout(() => win.print(), 500);
+}
+
 interface AlertFeedProps {
   vehicles: Vehicle[];
   incidents: Incident[];
@@ -488,6 +658,7 @@ export default function AlertFeed({
   const [tab, setTab] = useState<TabKey>("fleet");
   const [showResolved, setShowResolved] = useState(false);
   const [historyVehicleId, setHistoryVehicleId] = useState("");
+  const [docsVehicleFilter, setDocsVehicleFilter] = useState("");
   const [now, setNow] = useState(Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastSelectedRef = useRef(selectedVehicleId);
@@ -537,7 +708,7 @@ export default function AlertFeed({
         id: `telemetry-${s.timestamp ?? i}-${i}`,
         kind: "telemetry",
         timestamp: s.timestamp,
-        badge: "TELEMETRY",
+        badge: "SENSOR READING",
         title: s.severity?.replace(/_/g, " ") ?? "sample",
         detail:
           [
@@ -637,6 +808,23 @@ export default function AlertFeed({
   const visibleIncidents = incidents
     .filter((i) => (showResolved ? i.status === "resolved" : i.status === "open"))
     .sort((a, b) => timestampValue(b.last_event_time) - timestampValue(a.last_event_time));
+
+  // Docs tab — per-vehicle filter
+  const docsVehicles = useMemo(() => {
+    const ids = new Set([
+      ...incidents.map((i) => i.vehicle_id),
+      ...compliance.map((c) => c.vehicle_id),
+    ]);
+    return vehicles.filter((v) => ids.has(v.vehicle_id));
+  }, [vehicles, incidents, compliance]);
+
+  const docsSelectedVehicle = docsVehicles.find((v) => v.vehicle_id === docsVehicleFilter);
+  const filteredCompliance = docsVehicleFilter
+    ? compliance.filter((c) => c.vehicle_id === docsVehicleFilter)
+    : compliance;
+  const filteredIncidents = docsVehicleFilter
+    ? incidents.filter((i) => i.vehicle_id === docsVehicleFilter)
+    : incidents;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -792,32 +980,80 @@ export default function AlertFeed({
 
         {tab === "docs" && (
           <>
-            <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 flex items-center justify-between gap-2 border-b border-gray-800 bg-gray-900 px-3 py-2">
-              <div className="min-w-0">
+            {/* Docs header */}
+            <div className="sticky top-0 z-10 -mx-3 -mt-3 mb-2 border-b border-gray-800 bg-gray-900 px-3 py-2 space-y-2">
+              <div className="flex items-center justify-between gap-2">
                 <div className="text-[10px] font-bold tracking-widest text-purple-300">
                   INCIDENT EVIDENCE
                 </div>
-                <div className="mt-0.5 text-[10px] text-gray-500">
-                  {compliance.length} record
-                  {compliance.length === 1 ? "" : "s"} · synthetic demo, not
-                  certified compliance
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadComplianceCsv(
+                        filteredCompliance,
+                        docsSelectedVehicle?.vehicle_name
+                      )
+                    }
+                    disabled={filteredCompliance.length === 0}
+                    className="shrink-0 rounded border border-purple-800 px-1.5 py-0.5 text-[10px] text-purple-300 hover:border-purple-600 hover:text-purple-200 disabled:opacity-30"
+                    title="Download as CSV"
+                  >
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      printVehicleReport(
+                        docsSelectedVehicle?.vehicle_name ?? "All vehicles",
+                        docsVehicleFilter || "all",
+                        filteredIncidents,
+                        filteredCompliance
+                      )
+                    }
+                    disabled={filteredIncidents.length === 0}
+                    className="shrink-0 rounded border border-purple-800 px-1.5 py-0.5 text-[10px] text-purple-300 hover:border-purple-600 hover:text-purple-200 disabled:opacity-30"
+                    title="Open printable report"
+                  >
+                    Print report
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => downloadComplianceCsv(compliance)}
-                className="shrink-0 rounded border border-purple-800 px-1.5 py-0.5 text-[10px] text-purple-300 hover:border-purple-600 hover:text-purple-200"
-                title="Download compliance evidence as CSV"
+              {/* Vehicle filter */}
+              <select
+                value={docsVehicleFilter}
+                onChange={(e) => setDocsVehicleFilter(e.target.value)}
+                className="w-full rounded border border-gray-700 bg-gray-800 px-2 py-1 text-xs text-white"
               >
-                Export CSV
-              </button>
+                <option value="">All vehicles ({compliance.length} records)</option>
+                {docsVehicles.map((v) => {
+                  const count = compliance.filter((c) => c.vehicle_id === v.vehicle_id).length;
+                  const incCount = incidents.filter((i) => i.vehicle_id === v.vehicle_id).length;
+                  return (
+                    <option key={v.vehicle_id} value={v.vehicle_id}>
+                      {v.vehicle_name} — {incCount} incidents, {count} evidence records
+                    </option>
+                  );
+                })}
+              </select>
             </div>
-            {compliance.length === 0 && (
+
+            {filteredCompliance.length === 0 && filteredIncidents.length === 0 && (
               <p className="text-gray-500 text-xs text-center py-8">
-                Evidence appears after an actual excursion resolves
+                Evidence appears after an excursion resolves
               </p>
             )}
-            {compliance.map((c, i) => (
+
+            {filteredCompliance.length === 0 && filteredIncidents.length > 0 && (
+              <p className="text-gray-500 text-xs text-center py-4">
+                {filteredIncidents.length} incident{filteredIncidents.length !== 1 ? "s" : ""} recorded —
+                evidence sealed when excursion resolves.
+                <br />
+                Use <strong>Print report</strong> to export full incident details.
+              </p>
+            )}
+
+            {filteredCompliance.map((c, i) => (
               <ComplianceCard key={c.evidence_id ?? i} doc={c} />
             ))}
           </>
