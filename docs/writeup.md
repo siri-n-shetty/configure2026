@@ -12,7 +12,16 @@ ColdChain Intelligence is a real-time pipeline and dashboard built during the 48
 - A second Condense transform, **ColdChain Context v7**, consumes the four context streams. It joins each asset pool to the five active fleet IDs by trailing-number index, preserves the original source asset ID, and emits tagged context into the existing `alerts` topic. Vehicle-health, driver-behaviour and geofence rules emit yellow warnings on published thresholds; logistics is informational.
 - A FastAPI service consumes the raw `temperature` topic and only context-tagged `alerts`. It normalizes received fields, derives observed GPS trails, prunes vehicles after 45 seconds, and persists telemetry and context events in SQLite. Generated cargo outputs from the unchanged v6 processor are ignored.
 - A Next.js dashboard shows a satellite 3D globe and a 2D map with shared selection. The selected panel labels engine temperature correctly and exposes the received metrics and context cards. Alerts shows only fresh current warnings; History is the persistent audit trail with an All-vehicles selector. No cargo incident or compliance evidence is inferred.
-- A server-derived **Fleet Brief** turns those events into conclusions: maintenance attention ranking, warning frequency trend, observed-area baselines, driver-behaviour warning density per vehicle slot and observed zone dwell time. Each conclusion lists received or derived evidence. The ranking is an attention aid, not breakdown prediction.
+- A server-derived **Fleet Brief** turns those events into conclusions: maintenance attention ranking, 10-minute warning frequency trend, observed-area baselines with engine/speed/RPM deltas, driver-behaviour warning density per vehicle slot and observed zone dwell time. Each conclusion lists received or derived evidence. The ranking is an attention aid, not breakdown prediction.
+
+## Provenance
+
+| Value | Received or derived | Source |
+|---|---|---|
+| Engine temp, RPM, speed, fuel, ignition, tyre pressure, GPS | Received | `cold-chain.temperature` |
+| Coolant temp and context warnings | Received via context | `cold-chain.alerts` context streams |
+| Warning trend, area baseline, warning density, zone dwell | Derived from received data | SQLite audit and `zone_observations` |
+| Cargo temp, setpoint, door state, refrigeration state | Not received | not displayed or claimed |
 
 ## How Condense is used
 

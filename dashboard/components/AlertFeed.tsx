@@ -552,23 +552,32 @@ export default function AlertFeed({
               published.
             </p>
             <div className="mt-3 border-t ui-hairline pt-2">
-              <div className="ui-kicker mb-1">Value classes</div>
-              <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              <div className="ui-kicker mb-1">Provenance</div>
+              <div className="grid grid-cols-[auto_auto_1fr] gap-x-2 gap-y-1">
+                <span className="ui-muted">Value</span>
+                <span className="ui-muted">Class</span>
+                <span className="ui-muted">Source</span>
+                <span>Engine temp / RPM / speed</span>
                 <span>Received</span>
-                <span>
-                  vehicle ID, timestamp, GPS, speed, RPM, engine temperature,
-                  fuel, ignition, tyre pressure, context severity and metrics
-                </span>
+                <span>telematics topic</span>
+                <span>GPS / fuel / tyre / ignition</span>
+                <span>Received</span>
+                <span>telematics topic</span>
+                <span>Coolant / context warnings</span>
+                <span>Received via context</span>
+                <span>tagged alert streams</span>
+                <span>Warning trend</span>
                 <span>Derived</span>
-                <span>
-                  attention rank, warning trend, observed-area baseline,
-                  driver-behaviour warning density and zone dwell time
-                </span>
+                <span>SQLite audit · 10 min</span>
+                <span>Area baseline</span>
+                <span>Derived</span>
+                <span>zone_observations</span>
+                <span>Driver density / dwell</span>
+                <span>Derived</span>
+                <span>context + received observations</span>
+                <span>Cargo / setpoint / door / refrigeration</span>
                 <span>Not received</span>
-                <span>
-                  cargo temperature, setpoint, door state, refrigeration state,
-                  planned route, stops and depots — not displayed or claimed
-                </span>
+                <span>not displayed or claimed</span>
               </div>
             </div>
             <p className="mt-2">

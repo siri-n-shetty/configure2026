@@ -18,7 +18,8 @@ from pathlib import Path
 
 API = "http://localhost:8000"
 OUT = Path(__file__).resolve().parents[1] / "public" / "replay" / "received-session.json"
-WINDOW_SECONDS = 180
+EVAL = Path(__file__).resolve().parents[2] / "evaluation" / "replay"
+WINDOW_SECONDS = 300
 MAX_FRAMES = 24
 MAX_AUDIT = 60
 MAX_HISTORY = 30
@@ -189,6 +190,7 @@ def main() -> None:
             frame_history[vehicle_id] = rows[-MAX_HISTORY:]
 
         frame_brief = json.loads(json.dumps(brief))
+        frame_brief.setdefault("provenance", {})["derived_values_labeled"] = True
         frame_brief["generated_at"] = iso(stamp)
         frame_brief["freshness"] = {
             "live": False,
@@ -208,7 +210,7 @@ def main() -> None:
     session = {
         "id": "received-events-recorded",
         "label": "Recorded Condense events",
-        "note": "Static replay of received telemetry and context. Not a live Kafka feed.",
+        "note": "This is a received-data replay, not a live Kafka connection.",
         "recorded_at": iso(end),
         "window_start": iso(start),
         "window_end": iso(end),
@@ -217,7 +219,34 @@ def main() -> None:
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(session, separators=(",", ":")), encoding="utf-8")
+
+    window_events = sorted(
+        ((ts, row) for ts, row in audit_rows if start <= ts <= end),
+        key=lambda pair: pair[0],
+    )
+    manifest = {
+        "source": "Condense received telematics and context",
+        "note": "This is a received-data replay, not a live Kafka connection.",
+        "session": "public/replay/received-session.json",
+        "vehicles": len(base_vehicles),
+        "received_events": sum(1 for _, row in window_events if row["kind"] == "received"),
+        "context_events": sum(1 for _, row in window_events if row["kind"] == "context"),
+        "context_kinds": sorted({row["data"].get("context_kind") for _, row in window_events
+                                 if row["kind"] == "context" and row["data"].get("context_kind")}),
+        "cargo_fields_received": 0,
+        "invented_fields_displayed": 0,
+        "window_start": iso(start),
+        "window_end": iso(end),
+    }
+    EVAL.mkdir(parents=True, exist_ok=True)
+    (EVAL / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    with (EVAL / "session.jsonl").open("w", encoding="utf-8") as stream:
+        for _, row in window_events:
+            stream.write(json.dumps(row, separators=(",", ":")) + "\n")
     print(f"wrote {OUT} ({len(frames)} frames, {OUT.stat().st_size / 1024:.0f} KiB)")
+    print(f"wrote {EVAL / 'manifest.json'} and {EVAL / 'session.jsonl'}")
 
 
 if __name__ == "__main__":

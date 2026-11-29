@@ -121,7 +121,7 @@ export default function FleetBrief({ brief, onSelect }: Props) {
             </div>
 
             <div className="min-w-0">
-              <div className="ui-kicker mb-1">Warning trend</div>
+              <div className="ui-kicker mb-1">Warning trend · 10 min</div>
               {trend.length ? (
                 <div className="flex h-8 items-end gap-1">
                   {trend.map((row) => (
@@ -150,6 +150,15 @@ export default function FleetBrief({ brief, onSelect }: Props) {
               <div className="mt-1 flex items-center gap-1.5">
                 <span className="ui-muted">Δ engine</span>
                 <Delta value={area?.delta_engine_temp_c ?? null} />
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <span className="ui-muted">Δ rpm</span>
+                <span className="font-mono text-[11px] text-[#c7ced8]">
+                  {numberText(area?.delta_rpm ?? null)}
+                </span>
+              </div>
+              <div className="mt-0.5 ui-muted">
+                {area?.prior_warning_count_in_cell ?? 0} warnings in cell
               </div>
             </div>
 

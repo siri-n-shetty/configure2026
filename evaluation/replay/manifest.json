@@ -1,0 +1,18 @@
+{
+  "source": "Condense received telematics and context",
+  "note": "This is a received-data replay, not a live Kafka connection.",
+  "session": "public/replay/received-session.json",
+  "vehicles": 5,
+  "received_events": 30,
+  "context_events": 56,
+  "context_kinds": [
+    "driver-behavior",
+    "geofence",
+    "logistics",
+    "vehicle-health"
+  ],
+  "cargo_fields_received": 0,
+  "invented_fields_displayed": 0,
+  "window_start": "2026-11-29T15:30:50Z",
+  "window_end": "2026-11-29T15:35:50Z"
+}

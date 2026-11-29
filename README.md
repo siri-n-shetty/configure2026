@@ -69,7 +69,7 @@ The current generator emits five vehicles, but the application has no fixed flee
 - **Sidebar** — Fleet, Alerts, Incidents, History and Docs share a fixed-width scroll area. History has an **All vehicles** option and a **Centre →** action; the picker itself does not move the map.
 - **Selected vehicle** — compact panel with received engine temperature, coolant temperature from context, speed, fuel and ignition. **Details & chart** adds RPM, tyre pressures, observed GPS, source provenance, context cards and the engine-temperature chart. No setpoint or allowed-range shading is drawn.
 - **GPS trails** — only the selected vehicle's observed breadcrumb trail is drawn. Large jumps, invalid coordinates, long gaps and stale vehicles break or discard the trail. No planned route, stop, depot or destination is published.
-- **Recorded replay** — the **Replay** button switches from the live Kafka feed to `dashboard/public/replay/received-session.json`, a static recording of received telemetry and context events with play/pause, scrub and speed controls. The header reads `recorded`, and the replay clock drives the same freshness and warning rules as live mode. It is a demo fallback, not a second Kafka connection. Regenerate it with `python dashboard/tools/build_replay.py` while the API is running.
+- **Recorded replay** — the **Replay** button switches from the live Kafka feed to `dashboard/public/replay/received-session.json`, a static recording of received telemetry and context events with play/pause, scrub and speed controls. The header reads `recorded`, and the replay clock drives the same freshness and warning rules as live mode. It is a demo fallback, not a second Kafka connection. Counts and provenance are summarized in `evaluation/replay/manifest.json` with raw events in `evaluation/replay/session.jsonl`. Regenerate all three with `python dashboard/tools/build_replay.py` while the API is running.
 
 ### Reading the metrics
 
@@ -87,6 +87,18 @@ The current generator emits five vehicles, but the application has no fixed flee
 | Zone dwell | Derived duration between received geofence enter/exit events; not an authorisation or schedule claim. |
 | Incidents / Docs | No cargo incidents or compliance evidence are generated from the received streams. |
 
+### Provenance table
+
+| Value | Received or derived | Source |
+|---|---|---|
+| Engine temp, RPM, speed, fuel, ignition, tyre pressure, GPS | Received | `cold-chain.temperature` |
+| Coolant temp and context warnings | Received via context | `cold-chain.alerts` · `vehicle-health`, `driver-behavior`, `geofence`, `logistics` |
+| Warning trend | Derived | SQLite audit trail, 10-minute buckets |
+| Observed-area baseline | Derived | `zone_observations` peer samples |
+| Driver-behaviour warning density | Derived | context warnings + received-speed-derived distance |
+| Zone dwell | Derived | received geofence enter/exit pairs |
+| Cargo temp, setpoint, door, refrigeration | Not received | not displayed or claimed |
+
 ---
 
 ## Project structure
@@ -98,6 +110,7 @@ configure-2026/
 ├── api/            FastAPI — normalizes received telemetry, serves SSE + REST, persists SQLite
 ├── dashboard/      Next.js — 3D globe, 2D map, live feed, detail panel, audit history
 ├── condense/       Rules, v7 context transform, application runner and deployment guides
+├── evaluation/     Static received-data replay, manifest and event export
 ├── tests/          Python API/context/rule tests
 └── README.md
 ```

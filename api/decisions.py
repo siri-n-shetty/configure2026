@@ -16,7 +16,7 @@ from condense.context import CONTEXT_SOURCE
 
 LOOKBACK_SECONDS = 1800
 STALE_AFTER_SECONDS = 45
-BUCKET_SECONDS = 300
+BUCKET_SECONDS = 600
 MIN_AREA_SAMPLES = 5
 MIN_AREA_PEERS = 2
 LEVEL_ORDER = {"REVIEW": 3, "WATCH": 2, "NOMINAL": 1, "STALE": 0}
@@ -108,6 +108,20 @@ def build_brief(vehicles, zone_observations, context_events, now=None, stream_st
     # A boundary observation closes the previous cell before opening the new one.
     events.sort(key=lambda event: (event["_ts"], 0 if event["metrics"].get("transition") == "exit" else 1))
 
+    # Attribute warning observations to the last received grid cell for that
+    # vehicle slot. This is a derived count, never a planned stop or incident.
+    observations_by_vehicle = defaultdict(list)
+    for row in observations:
+        observations_by_vehicle[row["vehicle_id"]].append(row)
+    warnings_by_cell = Counter()
+    for event in events:
+        if event.get("severity") != "warning":
+            continue
+        prior = [row for row in observations_by_vehicle[event["vehicle_id"]]
+                 if row["_ts"] <= event["_ts"] and row.get("cell_id")]
+        if prior:
+            warnings_by_cell[prior[-1]["cell_id"]] += 1
+
     areas = []
     area_by_vehicle = {}
     for vid in sorted(active):
@@ -122,10 +136,16 @@ def build_brief(vehicles, zone_observations, context_events, now=None, stream_st
         temperature = median([number(item["engine_temp_c"]) for item in peers]) if sufficient else None
         speeds = [number(item.get("speed_kmh")) for item in peers if number(item.get("speed_kmh")) is not None]
         speed = median(speeds) if sufficient and speeds else None
+        rpms = [number(item.get("rpm")) for item in peers if number(item.get("rpm")) is not None]
+        rpm_median = median(rpms) if sufficient and rpms else None
         current = number(row.get("engine_temp_c"))
+        current_rpm = number(row.get("rpm"))
         delta = round(current - temperature, 2) if current is not None and temperature is not None else None
+        rpm_delta = round(current_rpm - rpm_median, 2) if current_rpm is not None and rpm_median is not None else None
         area = {"vehicle_id": vid, "cell_id": cell, "sample_count": len(peers), "distinct_vehicles": peer_count,
                 "median_engine_temp_c": temperature, "median_speed_kmh": speed,
+                "median_rpm": rpm_median, "current_rpm": current_rpm, "delta_rpm": rpm_delta,
+                "prior_warning_count_in_cell": warnings_by_cell.get(cell, 0),
                 "current_engine_temp_c": current, "delta_engine_temp_c": delta}
         areas.append(area)
         area_by_vehicle[vid] = area
@@ -138,6 +158,7 @@ def build_brief(vehicles, zone_observations, context_events, now=None, stream_st
         ts = timestamp(row.get("last_updated", row.get("timestamp")))
         level, reasons = "NOMINAL", []
         engine, rpm = number(row.get("engine_temp_c")), number(row.get("rpm"))
+        fuel = number(row.get("fuel_level_pct"))
         coolant = None
         delta = area_by_vehicle.get(vid, {}).get("delta_engine_temp_c")
         if vid not in active:
@@ -164,6 +185,10 @@ def build_brief(vehicles, zone_observations, context_events, now=None, stream_st
                         level = "WATCH"
                     reasons.append(reason("Driver-safety observation" if kind == "driver-behavior" else "Observed grid transition",
                                           str(event.get("message", "Context rule crossed")), CONTEXT_SOURCE + "." + kind, True, event["_ts"]))
+            if fuel is not None and fuel < 10:
+                if level == "NOMINAL":
+                    level = "WATCH"
+                reasons.append(reason("Low received fuel level", f"fuelLevel is {fuel:g}% (demo low-fuel watch threshold 10%). No range or cargo claim.", "received_telematics.fuelLevel", True, ts))
             if delta is not None and delta >= 10:
                 if level == "NOMINAL":
                     level = "WATCH"
@@ -242,7 +267,10 @@ def build_brief(vehicles, zone_observations, context_events, now=None, stream_st
         "driver_behavior_density": density, "geofence_dwell": dwell,
         "provenance": {
             "basis": "Received telematics and Condense context only. Current attention uses 45-second freshness; historical statistics use 30 minutes for fresh slots/current telemetry runs. Counts are warning observations, not unique faults. Demo slots do not prove physical identity or breach cause.",
-            "invented_fields_displayed": 0, "received_fields": sorted(received_fields),
-            "derived_fields": ["attention rank", "warning frequency trend", "observed-area peer baseline", "temperature delta versus area", "driver-warning density per vehicle slot", "matched observed-grid dwell"],
+            "invented_fields_displayed": 0, "derived_values_labeled": True,
+            "received_fields": sorted(received_fields),
+            "derived_fields": ["attention rank", "warning frequency trend", "observed-area peer baseline",
+                               "temperature delta versus area", "rpm delta versus area", "prior warning count by observed cell",
+                               "driver-warning density per vehicle slot", "matched observed-grid dwell"],
         },
     }

@@ -48,6 +48,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(ranking["metrics"]["coolant_temp_c"], 106)
         self.assertTrue(any(not reason["derived"] for reason in ranking["reasons"]))
         self.assertTrue(all(set(("label", "detail", "source", "derived")) <= set(reason) for reason in ranking["reasons"]))
+        self.assertTrue(brief["provenance"]["derived_values_labeled"])
         json.dumps(brief, allow_nan=False)
 
     def test_no_legacy_processor_rows_or_invented_cargo_fields(self):
@@ -102,8 +103,39 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((a["sample_count"], a["distinct_vehicles"]), (5, 2))
         self.assertEqual(a["median_engine_temp_c"], 92)
         self.assertEqual(a["delta_engine_temp_c"], 19)
+        self.assertEqual(a["median_rpm"], 2200)
+        self.assertEqual(a["delta_rpm"], 0)
+        self.assertIn("prior_warning_count_in_cell", a)
         reasons = next(row for row in enough["attention_ranking"] if row["vehicle_id"] == "A")["reasons"]
         self.assertTrue(any(reason["label"] == "Above observed-area baseline" for reason in reasons))
+
+    def test_warning_trend_uses_ten_minute_buckets(self):
+        events = [context(age=age) for age in (0, 60, 120, 300, 450, 600)]
+        buckets = sorted({row["bucket"] for row in build_brief([vehicle()], [], events, now=NOW)["warning_trend"]
+                          if row["count"]})
+        self.assertEqual(len(buckets), 2)
+        from datetime import datetime
+        first = datetime.fromisoformat(buckets[0].replace("Z", "+00:00"))
+        second = datetime.fromisoformat(buckets[1].replace("Z", "+00:00"))
+        self.assertEqual((second - first).total_seconds(), 600)
+
+    def test_low_received_fuel_is_a_labelled_watch_without_cargo_claim(self):
+        low_fuel = {**vehicle(), "fuel_level_pct": 8}
+        brief = build_brief([low_fuel], [], [], now=NOW)
+        ranking = brief["attention_ranking"][0]
+        self.assertEqual(ranking["level"], "WATCH")
+        self.assertTrue(any(reason["label"] == "Low received fuel level" for reason in ranking["reasons"]))
+        self.assertEqual(brief["provenance"]["invented_fields_displayed"], 0)
+
+    def test_warning_count_is_attributed_to_last_received_cell(self):
+        fleet = [vehicle("A", 111), vehicle("B", 92), vehicle("C", 92)]
+        samples = [observation("B", age, 92) for age in (20, 15, 10)] + [observation("C", age, 92) for age in (20, 15)]
+        samples.extend(observation("A", age, 200) for age in range(100, 130))
+        warning = context("B", age=5, metrics={"coolant_temp_c": 108})
+        area = next(row for row in build_brief(fleet, samples, [warning], now=NOW)["observed_area_baselines"]
+                    if row["vehicle_id"] == "A")
+        self.assertEqual(area["sample_count"], 5)
+        self.assertEqual(area["prior_warning_count_in_cell"], 1)
 
     def test_many_samples_from_one_peer_are_not_enough(self):
         brief = build_brief([vehicle("A", 111), vehicle("B", 92)], [observation("B", age, 92) for age in range(10)], [], now=NOW)

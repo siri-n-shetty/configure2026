@@ -20,6 +20,15 @@ Keep the recording to about 4:30 so there is margin.
 
 If the live feed drops during the recording, use the **Replay** button in the dashboard header. It plays the static received-event recording in `dashboard/public/replay/received-session.json` through the same fleet brief, alerts, detail panel and history views. Show the `recorded` header badge and the replay control strip, and say: “This is a recorded replay of received Condense events, not a live Kafka connection. The same received-only rules apply.” Switch back with **Live** once the feed recovers.
 
+### Provenance table to show
+
+| Value | Received or derived | Source |
+|---|---|---|
+| Engine temp, RPM, speed, fuel, ignition, tyre pressure, GPS | Received | `cold-chain.temperature` |
+| Coolant temp and context warnings | Received via context | tagged records in `cold-chain.alerts` |
+| Warning trend, area baseline, driver density, zone dwell | Derived from received data | SQLite audit and `zone_observations` |
+| Cargo temp, setpoint, door, refrigeration | Not received | not displayed or claimed |
+
 ## What to disclose verbally
 
 - Engine temperature is a received telematics field, **not** a cargo sensor. No setpoint, allowed range, door state or refrigeration state is available in the datastream.

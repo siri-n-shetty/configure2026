@@ -33,6 +33,10 @@ export interface AreaBaseline {
   distinct_vehicles: number;
   median_engine_temp_c: number | null;
   median_speed_kmh: number | null;
+  median_rpm?: number | null;
+  current_rpm?: number | null;
+  delta_rpm?: number | null;
+  prior_warning_count_in_cell?: number;
   current_engine_temp_c: number | null;
   delta_engine_temp_c: number | null;
 }
@@ -68,6 +72,7 @@ export interface Brief {
   provenance: {
     basis: string;
     invented_fields_displayed: number;
+    derived_values_labeled?: boolean;
     received_fields: string[];
     derived_fields: string[];
   };

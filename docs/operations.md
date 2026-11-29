@@ -10,15 +10,16 @@ their output is excluded from this view.
 
 `GET /api/brief` returns a derived attention summary for the UI:
 
-- **attention_ranking**: vehicles sorted by REVIEW/WATCH/NOMINAL/STALE level
-- **warning_trend**: 5-minute bucket counts of warning-severity context events
-- **observed_area_baselines**: peer median comparisons using the zone_observations table
-- **driver_behavior_density**: warnings per estimated km, per vehicle slot
+- **attention_ranking**: vehicles sorted by REVIEW/WATCH/NOMINAL/STALE level, with received/derived evidence. Low received fuel is a labelled WATCH rule.
+- **warning_trend**: 10-minute bucket counts of warning-severity context events over the last hour
+- **observed_area_baselines**: peer median comparisons using the zone_observations table, including engine temperature, speed and RPM deltas plus prior warning count in the observed cell
+- **driver_behavior_density**: warnings per received-speed-derived km, per vehicle slot
 - **geofence_dwell**: matched enter/exit pairs from observed grid transitions
-- **provenance**: basis explanation, received fields, derived fields
+- **provenance**: basis explanation, `derived_values_labeled: true`, received fields and derived fields
 
 The endpoint uses a 30-minute lookback window and 45-second freshness threshold.
 Area baselines require at least 5 samples from at least 2 distinct peer vehicles.
+Warning-count attribution uses the latest received grid cell for the vehicle slot.
 All derived values are labelled; no invented cargo or route data appears.
 
 ## Zone observations
