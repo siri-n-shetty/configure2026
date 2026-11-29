@@ -32,16 +32,16 @@ export default function FleetKPIStrip({ vehicles, streamLag, now = Date.now() }:
   ];
 
   return (
-    <div className="ml-auto grid w-full max-w-[560px] grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className="flex flex-wrap items-center gap-2" aria-label="Fleet metrics">
       {kpis.map((kpi) => (
         <div
           key={kpi.label}
-          className="flex min-w-0 flex-col items-center justify-center gap-1 px-3 py-3 rounded-lg bg-[#111820]/95 border border-[#202832]"
+          className="flex items-baseline gap-2 px-2.5 py-1.5 rounded-md bg-[#111820] border border-[#202832]"
         >
-          <span className={`text-sm font-medium font-mono ${kpi.color}`}>
+          <span className={`text-xs font-medium font-mono whitespace-nowrap ${kpi.color}`}>
             {kpi.value}
           </span>
-          <span className="text-[11px] text-[#a5afbc] text-center leading-snug">
+          <span className="text-[11px] text-[#a5afbc] whitespace-nowrap">
             {kpi.label}
           </span>
         </div>

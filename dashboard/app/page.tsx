@@ -679,7 +679,7 @@ export default function Dashboard() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#080b10] text-[#e6eaf0]">
-      <header className="flex shrink-0 items-center gap-4 border-b ui-hairline px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b ui-hairline px-4 py-2">
         <div className="flex items-baseline gap-2 text-sm font-medium">
           ColdChain
           <span className="hidden text-[10px] font-normal ui-muted sm:inline">
@@ -687,11 +687,10 @@ export default function Dashboard() {
           </span>
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] ui-muted">
-          <span>{displayVehicles.length} vehicles</span>
-          {unknownCount > 0 && <span>{unknownCount} stale / unknown</span>}
-          {attentionVehicles > 0 && <span>{attentionVehicles} attention</span>}
+        <div className="min-w-0">
+          <FleetKPIStrip vehicles={displayVehicles} streamLag={streamLag} now={effectiveNow} />
         </div>
+        {unknownCount > 0 && <span className="text-[11px] ui-muted">{unknownCount} stale / unknown</span>}
 
         <div className="ml-auto flex items-center gap-2">
           <button onClick={toggleMode} className="ui-button">
@@ -778,16 +777,8 @@ export default function Dashboard() {
             />
           </div>
 
-          {/* Shared flow keeps the KPI row and brief from overlapping. */}
+          {/* Fleet metrics live in the header, leaving the map unobstructed. */}
           <div className="pointer-events-none absolute inset-x-4 top-4 z-[1000] flex flex-col items-start gap-3">
-          <div className="pointer-events-auto w-full">
-            <FleetKPIStrip 
-              vehicles={displayVehicles} 
-              streamLag={streamLag} 
-              now={effectiveNow} 
-            />
-          </div>
-
           <div className="pointer-events-auto w-full max-w-[1100px]">
             <FleetBrief brief={brief} onSelect={selectVehicle} />
           </div>
