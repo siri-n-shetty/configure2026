@@ -54,7 +54,7 @@ SQLite audit state → SSE + REST → Next.js dashboard
 
 ## What the demo shows
 
-The current generator emits five vehicles, but the application has no fixed fleet-count ceiling. Context processing discovers incoming IDs from temperature telemetry; configured IDs are seeds. Matching reported IDs take precedence, while unrelated assets use a labelled demo index association. The source asset ID stays visible, and no shared physical identity is claimed. A generator must emit additional vehicles before they can appear.
+The current generator emits five vehicles, but the application has no fixed fleet-count ceiling. Context processing discovers incoming IDs from temperature telemetry; configured IDs are seeds. Matching reported IDs take precedence, while unrelated assets use a labelled demo index association. The source asset ID stays visible, and no shared physical identity is claimed. A generator must emit additional vehicles before they can appear. If only two or three IDs are live, the generator is emitting fewer IDs (or more slowly than the 45-second freshness window); see `condense/context_setup.md` before changing UI code.
 
 - **Live telemetry** — engine temperature is the received `engineTemp` field. It is never presented as a cargo sensor. Speed, RPM, fuel, ignition, tyre pressures and observed GPS are displayed only when they are received.
 - **Warnings** — vehicle-health, driver-behaviour and geofence context raise a yellow attention state only when a published rule threshold is crossed. Logistics is informational and always green. `live` describes freshness, not safety certification.

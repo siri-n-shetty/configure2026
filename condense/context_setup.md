@@ -86,7 +86,14 @@ Use the same Kafka secret as v6; never paste it into chat, logs or docs.
 | `KAFKA_AUTO_OFFSET_RESET` | `latest` |
 | `CONTEXT_GROUP_ID` | `git-configure_condense-context-v7` |
 | `CONTEXT_STATE_FILE` | `/app/state/context_v7.json` |
-| `ACTIVE_VEHICLE_IDS` | Optional comma-separated seed IDs; leave empty for discovery. Additional telemetry IDs are always learned. |
+| `ACTIVE_VEHICLE_IDS` | Optional comma-separated seed IDs; leave empty for discovery. Additional telemetry IDs are always learned. For the five-vehicle demo, seed `20101090,20101091,20101092,20101093,20101094` if the live generator emits only a subset. |
+
+If the dashboard shows fewer live vehicles than expected, check the last 15 minutes
+of received telemetry before changing UI code. Context rules can only learn IDs
+that actually arrive. Configure the Condense generator to emit all five demo IDs
+(`FLEET_SIZE=5` where supported); if it does not publish `fleet_ids`, seed the list
+above on `ColdChain Context v7` and restart that transform. Fresh telemetry is
+still required for each ID — context events alone do not make a vehicle live.
 
 ## What it emits
 
